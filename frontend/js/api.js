@@ -308,3 +308,39 @@ function dataFmt(iso) {
     timeZone: 'America/Sao_Paulo',
   });
 }
+
+// ── Faixa de ambiente de testes (staging) ──────────────────────────────────
+// Busca /health e, se o ambiente não for produção, injeta uma faixa fixa no
+// topo para não confundir staging com produção. Não quebra nada se /health falhar.
+(function faixaAmbiente() {
+  function montar() {
+    fetch('/health')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (!d) return;
+        const env = d.environment;
+        if (!env || env === 'production' || env === 'local') return;
+        if (document.getElementById('faixa-ambiente')) return;
+        const faixa = document.createElement('div');
+        faixa.id = 'faixa-ambiente';
+        faixa.textContent = 'AMBIENTE DE TESTES — ' + String(env).toUpperCase()
+          + (d.commit ? ' · ' + d.commit : '');
+        faixa.style.cssText = [
+          'position:fixed', 'top:0', 'left:0', 'right:0', 'z-index:9999',
+          'background:#b9770e', 'color:#fff', 'text-align:center',
+          'font-size:.72rem', 'font-weight:700', 'letter-spacing:.08em',
+          'padding:3px 8px', 'font-family:system-ui,sans-serif',
+        ].join(';');
+        document.body.appendChild(faixa);
+        // Empurra o conteúdo para baixo para não cobrir o topo
+        document.body.style.paddingTop =
+          (parseFloat(getComputedStyle(document.body).paddingTop) || 0) + 22 + 'px';
+      })
+      .catch(() => {});
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', montar);
+  } else {
+    montar();
+  }
+})();
