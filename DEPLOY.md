@@ -36,8 +36,9 @@ antes do merge — é onde bugs de migração aparecem (o SQLite local não pega
 
 Checklist de teste no staging após o deploy:
 - Abrir `GET /health` → conferir `environment` = `staging` e o `commit` esperado.
-- Se houver **colunas novas**, abrir `GET /rodar-migracao` e conferir que a
-  resposta lista as colunas (ex.: `cim_ok: true`).
+- Se houver **colunas novas**, chamar `/rodar-migracao` logado como `cet_admin`
+  (ver "Como chamar" abaixo) e conferir que a resposta lista as colunas
+  (ex.: `cim_ok: true`).
 - Exercitar as telas afetadas (dashboard, pacientes, rondas, tecidos).
 - Confirmar que a **faixa "AMBIENTE DE TESTES"** aparece no topo (indicando staging).
 
@@ -51,17 +52,37 @@ Checklist de teste no staging após o deploy:
    - Variáveis: `FLASK_ENV=production`;
      `DATABASE_URL = ${{Postgres.DATABASE_URL}}` (o Postgres **do** staging);
      `JWT_SECRET_KEY` e `SECRET_KEY` próprios (diferentes de produção).
-5. Popular dados de teste: `GET /rodar-seed` e `GET /criar-admin`.
+5. Criar o admin: abrir `/criar-admin` (liberado só enquanto não existe nenhum
+   `cet_admin` no banco). **Trocar a senha padrão logo em seguida.**
+6. Popular dados de teste: logar como `cet_admin` e chamar `/rodar-seed`.
 
-## Endpoints operacionais (usar com cuidado)
-- `GET /health` — status, ambiente e commit.
-- `GET /rodar-migracao` — aplica colunas novas e retorna o estado (idempotente).
-- `GET /rodar-seed` — popula dados de exemplo.
-- `GET /criar-admin` — cria o admin padrão.
+## Endpoints operacionais (restritos a `cet_admin`)
+| Endpoint          | Acesso                                                        |
+|-------------------|---------------------------------------------------------------|
+| `/health`         | Público — status, ambiente e commit                           |
+| `/rodar-migracao` | `cet_admin` — aplica colunas novas e retorna o estado (idempotente) |
+| `/rodar-seed`     | `cet_admin` — popula dados de exemplo                         |
+| `/debug`          | `cet_admin` — tipo de banco, total de usuários                |
+| `/criar-admin`    | Livre só se **não existe** `cet_admin` ativo (bootstrap); senão `cet_admin` |
 
-⚠️ **Segurança:** hoje esses endpoints são **abertos**. Depois de estabilizar,
-proteja (exigir login de `cet_admin`) ou remova de produção. São aceitáveis em
-staging, mas em produção representam risco.
+Sem token → `401`; logado sem perfil `cet_admin` (ou usuário desativado) → `403`.
+O perfil é conferido **no banco** a cada chamada, então desativar ou rebaixar um
+admin corta o acesso na hora, mesmo com token ainda válido.
+
+### Como chamar
+Abrir a URL direto no navegador **não funciona** (o navegador não envia o token).
+Logado no sistema como `cet_admin`, abrir o console do navegador (F12) e rodar:
+
+```js
+fetch('/rodar-migracao', { headers: { Authorization: 'Bearer ' + localStorage.getItem('edot_token') } })
+  .then(r => r.json()).then(console.log)
+```
+
+Troque `/rodar-migracao` pelo endpoint desejado. Via terminal: obter o token em
+`POST /auth/login` e enviar `Authorization: Bearer <token>`.
+
+⚠️ `/criar-admin` cria `admin@cet.gov.br` com a senha padrão do código. Se um
+admin foi criado assim em algum ambiente, troque a senha.
 
 ## Melhoria futura (fora do escopo atual)
 Substituir a migração caseira (`_migrar_colunas` em `app.py`) por **migrações
