@@ -1,6 +1,7 @@
 import os
 from flask import Flask, jsonify, send_from_directory, request
-from flask_jwt_extended import JWTManager
+from functools import wraps
+from flask_jwt_extended import JWTManager, verify_jwt_in_request, get_jwt_identity
 from flask_migrate import Migrate
 from flask_cors import CORS
 from config import config_map
@@ -101,6 +102,36 @@ def _migrar_constraint_paciente(db, inspector):
         print(f'[migração] constraint paciente erro (ignorado): {e}')
 
 
+def _usuario_cet_admin_logado():
+    """Valida o JWT da requisição e confirma no banco que o usuário existe,
+    está ativo e é cet_admin. Retorna (usuario, None) ou (None, resposta_erro).
+    Consulta o banco (e não só os claims do token) para que um admin
+    desativado ou rebaixado perca o acesso na hora, sem esperar o token expirar."""
+    from models import Usuario
+    try:
+        verify_jwt_in_request()
+    except Exception:
+        return None, (jsonify(erro='Login necessário (token ausente ou inválido)'), 401)
+    try:
+        usuario = db.session.get(Usuario, int(get_jwt_identity()))
+    except (TypeError, ValueError):
+        usuario = None
+    if not usuario or not usuario.ativo or usuario.perfil != 'cet_admin':
+        return None, (jsonify(erro='Acesso restrito a cet_admin'), 403)
+    return usuario, None
+
+
+def exige_cet_admin(fn):
+    """Protege um endpoint operacional: exige login com perfil cet_admin."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        _, erro = _usuario_cet_admin_logado()
+        if erro:
+            return erro
+        return fn(*args, **kwargs)
+    return wrapper
+
+
 def create_app(env=None):
     app = Flask(__name__)
     env = env or os.environ.get('FLASK_ENV', 'default')
@@ -148,6 +179,7 @@ def create_app(env=None):
         ), 200
 
     @app.route('/debug')
+    @exige_cet_admin
     def debug():
         try:
             from models import Usuario
@@ -164,10 +196,16 @@ def create_app(env=None):
         except Exception as e:
             return jsonify(erro=str(e)), 500
 
-    @app.route('/criar-admin')
+    @app.route('/criar-admin', methods=['GET', 'POST'])
     def criar_admin():
+        # Bootstrap: sem nenhum cet_admin ativo no banco não há como fazer login,
+        # então a criação inicial fica liberada. Existindo um, exige login cet_admin.
         try:
             from models import Usuario
+            if Usuario.query.filter_by(perfil='cet_admin', ativo=True).first():
+                _, erro = _usuario_cet_admin_logado()
+                if erro:
+                    return erro
             if Usuario.query.filter_by(email='admin@cet.gov.br').first():
                 return jsonify(mensagem='Admin já existe'), 200
             admin = Usuario(
@@ -213,7 +251,8 @@ def create_app(env=None):
     def static_js(filename):
         return _sem_cache(send_from_directory(os.path.join(FRONTEND_DIR, 'js'), filename))
 
-    @app.route('/rodar-migracao')
+    @app.route('/rodar-migracao', methods=['GET', 'POST'])
+    @exige_cet_admin
     def rodar_migracao():
         """Força a migração de colunas e retorna o estado atual da tabela
         entrevista_familiar — gatilho manual/verificação (idempotente)."""
@@ -230,7 +269,8 @@ def create_app(env=None):
         except Exception as e:
             return jsonify(erro=str(e)), 500
 
-    @app.route('/rodar-seed')
+    @app.route('/rodar-seed', methods=['GET', 'POST'])
+    @exige_cet_admin
     def rodar_seed():
         try:
             from seed import seed, seed_setores
