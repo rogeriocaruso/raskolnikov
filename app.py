@@ -140,7 +140,12 @@ def create_app(env=None):
 
     @app.route('/health')
     def health():
-        return jsonify(status='ok', version='v2'), 200
+        return jsonify(
+            status='ok',
+            version='v2',
+            environment=os.environ.get('RAILWAY_ENVIRONMENT_NAME', 'local'),
+            commit=(os.environ.get('RAILWAY_GIT_COMMIT_SHA', '') or '')[:7] or None,
+        ), 200
 
     @app.route('/debug')
     def debug():

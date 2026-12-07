@@ -144,7 +144,7 @@ function preencherForm(p) {
     grupoHosp.style.display = 'none';
   }
 
-  const STATUS_ARQUIVAVEIS = ['acompanhamento','me_sem_confirmacao','me_confirmado','me_com_doacao','me_cim','me_naf','pcr_antes_doacao'];
+  const STATUS_ARQUIVAVEIS = ['pausar_acompanhamento','me_sem_confirmacao','me_confirmado','me_com_doacao','me_cim','me_naf','pcr_antes_doacao'];
   const btnArq = document.getElementById('btn-arquivar');
   if (p && STATUS_ARQUIVAVEIS.includes(p.status) && podeCriar) {
     btnArq.style.display = '';
@@ -302,6 +302,7 @@ function badgeStatus(s) {
     sedacao_continua:   ['badge-sedacao-continua', 'Sedação Contínua'],
     sedacao_pausada:    ['badge-sedacao-pausada',  'Sedação Pausada'],
     acompanhamento:     ['badge-acompanhamento',   'Acompanhamento'],
+    pausar_acompanhamento: ['badge-acompanhamento-pausado', 'Acompanhamento Pausado'],
     protocolo_me:       ['badge-protocolo-me',     'Protocolo M.E.'],
     me_sem_confirmacao: ['badge-me-sem-conf',      'M.E. Sem Confirmação'],
     me_confirmado:      ['badge-me-confirmado',    'M.E. Confirmado'],

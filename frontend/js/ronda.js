@@ -202,15 +202,18 @@ function botoesAtualizacaoStatus(p) {
   const acoes = {
     sedacao_continua: [
       { status: 'sedacao_pausada', label: 'Pausar Sedação',       cls: 'btn-aviso'    },
-      { status: 'protocolo_me',    label: 'Iniciar Protocolo M.E.',cls: 'btn-primario' },
     ],
     sedacao_pausada: [
       { status: 'protocolo_me',   label: 'TE Ausentes → Protocolo M.E.',  cls: 'btn-primario' },
       { status: 'acompanhamento', label: 'TE Presentes → Acompanhamento', cls: 'btn-aviso'    },
     ],
     acompanhamento: [
-      { status: 'protocolo_me', label: 'Iniciar Protocolo M.E.', cls: 'btn-primario'   },
-      { status: 'arquivado',    label: 'Arquivar Caso',          cls: 'btn-secundario' },
+      { status: 'sedacao_continua',       label: 'Retornar à Sedação Contínua', cls: 'btn-secundario' },
+      { status: 'pausar_acompanhamento',  label: 'Pausar Acompanhamento',       cls: 'btn-aviso'      },
+    ],
+    pausar_acompanhamento: [
+      { status: 'protocolo_me', label: 'TE Ausentes → Protocolo M.E.', cls: 'btn-primario'   },
+      { status: 'arquivado',    label: 'Arquivar Caso',                cls: 'btn-secundario' },
     ],
     protocolo_me: [
       { status: 'me_sem_confirmacao', label: 'Sem Confirmação M.E.', cls: 'btn-aviso'   },
@@ -580,6 +583,7 @@ function badgeStatus(s) {
     sedacao_continua:    ['badge-sedacao-continua', 'Sedação Contínua'],
     sedacao_pausada:     ['badge-sedacao-pausada',  'Sedação Pausada'],
     acompanhamento:      ['badge-acompanhamento',   'Acompanhamento'],
+    pausar_acompanhamento: ['badge-acompanhamento-pausado', 'Acompanhamento Pausado'],
     protocolo_me:        ['badge-protocolo-me',     'Protocolo M.E.'],
     me_sem_confirmacao:  ['badge-me-sem-conf',      'M.E. Sem Confirmação'],
     me_confirmado:       ['badge-me-confirmado',    'M.E. Confirmado'],

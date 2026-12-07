@@ -9,6 +9,7 @@ STATUS_PACIENTE = (
     'sedacao_continua',
     'sedacao_pausada',
     'acompanhamento',
+    'pausar_acompanhamento',
     'protocolo_me',
     'me_sem_confirmacao',
     'me_confirmado',
@@ -19,7 +20,7 @@ STATUS_PACIENTE = (
     'arquivado',
 )
 STATUS_ARQUIVAVEIS = {
-    'acompanhamento',
+    'pausar_acompanhamento',
     'me_sem_confirmacao',
     'me_confirmado',
     'me_com_doacao',
