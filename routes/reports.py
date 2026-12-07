@@ -32,6 +32,7 @@ STATUS_LABEL = {
     'sedacao_continua':   'Sedação Contínua',
     'sedacao_pausada':    'Sedação Pausada',
     'acompanhamento':     'Acompanhamento',
+    'pausar_acompanhamento': 'Acompanhamento Pausado',
     'protocolo_me':       'Protocolo M.E.',
     'me_sem_confirmacao': 'M.E. Sem Confirmação',
     'me_confirmado':      'M.E. Confirmado',
