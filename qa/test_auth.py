@@ -9,38 +9,16 @@ import requests
 
 from conftest import Api, BASE_URL, login
 
-PROTEGIDOS = [
-    ('GET', '/patients/'), ('POST', '/patients/'), ('GET', '/patients/1'),
-    ('PUT', '/patients/1'), ('POST', '/patients/1/arquivar'), ('GET', '/patients/1/historico'),
-    ('GET', '/rounds/'), ('POST', '/rounds/'), ('GET', '/rounds/1'), ('PUT', '/rounds/1'),
-    ('POST', '/rounds/1/encerrar'),
-    ('GET', '/stats/'), ('GET', '/stats/edots'),
-    ('GET', '/admin/usuarios'), ('POST', '/admin/usuarios'), ('PUT', '/admin/usuarios/1'),
-    ('POST', '/admin/usuarios/1/desativar'), ('GET', '/admin/edots'), ('POST', '/admin/edots'),
-    ('GET', '/admin/opos'), ('GET', '/admin/setores'), ('POST', '/admin/setores'),
-    ('GET', '/entrevistas/'), ('POST', '/entrevistas/'), ('GET', '/entrevistas/1'),
-    ('PUT', '/entrevistas/1'), ('POST', '/entrevistas/1/arquivar'), ('GET', '/entrevistas/stats'),
-    ('GET', '/reports/pacientes.csv'), ('GET', '/reports/rondas.xlsx'),
-    ('GET', '/reports/tecidos.pdf'), ('GET', '/reports/dashboard.csv'),
-    ('POST', '/auth/alterar-senha'),
-]
 
 
 def _b64(d):
     return base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b'=').decode()
 
 
-@pytest.mark.parametrize('metodo,caminho', PROTEGIDOS)
-def test_sem_token_401(anon, metodo, caminho):
-    assert anon.req(metodo, caminho, json={}).status_code == 401
 
 
-@pytest.mark.parametrize('metodo,caminho', PROTEGIDOS[:8] + PROTEGIDOS[-3:])
-@pytest.mark.parametrize('token', ['lixo', 'a.b.c', '', 'Bearer x'])
-def test_token_invalido_rejeitado(base_url, metodo, caminho, token):
-    r = requests.request(metodo, BASE_URL + caminho, json={},
-                         headers={'Authorization': f'Bearer {token}'})
-    assert r.status_code in (401, 422), r.text
+
+
 
 
 def test_token_alg_none_rejeitado(base_url, mundo):

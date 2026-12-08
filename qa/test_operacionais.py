@@ -1,23 +1,12 @@
-"""Endpoints operacionais: /health, /debug, /rodar-migracao, /rodar-seed, /criar-admin,
-e páginas estáticas do frontend."""
+"""Endpoints operacionais com login: /debug, /rodar-migracao, /rodar-seed, /criar-admin.
+(Os testes sem autenticação estão em test_publico.py.)"""
 import pytest
+import requests
 
-from conftest import Api
+from conftest import BASE_URL
 
 OPERACIONAIS = [('GET', '/debug'), ('GET', '/rodar-migracao'), ('POST', '/rodar-migracao'),
                 ('GET', '/rodar-seed'), ('POST', '/rodar-seed')]
-
-
-def test_health_publico(anon):
-    r = anon.get('/health')
-    assert r.status_code == 200
-    d = r.json()
-    assert d['status'] == 'ok' and 'environment' in d
-
-
-@pytest.mark.parametrize('metodo,caminho', OPERACIONAIS)
-def test_operacionais_exigem_login(anon, metodo, caminho):
-    assert anon.req(metodo, caminho).status_code == 401
 
 
 @pytest.mark.parametrize('metodo,caminho', OPERACIONAIS)
@@ -40,8 +29,14 @@ def test_rodar_migracao_idempotente(admin):
     assert r1.json()['entrevista_familiar_colunas'] == r2.json()['entrevista_familiar_colunas']
 
 
-def test_criar_admin_fechado_quando_ja_existe_admin(anon, mundo):
-    assert anon.post('/criar-admin').status_code == 401
+def test_rodar_seed_idempotente(admin):
+    antes = len(admin.get('/admin/edots').json()['edots'])
+    r = admin.post('/rodar-seed')
+    assert r.status_code == 200
+    assert len(admin.get('/admin/edots').json()['edots']) == antes
+
+
+def test_criar_admin_nao_admin_403(mundo):
     assert mundo.coord_a1.post('/criar-admin').status_code == 403
     assert mundo.opo_user_a.get('/criar-admin').status_code == 403
 
@@ -60,37 +55,11 @@ def test_token_de_admin_desativado_nao_acessa_operacionais(mundo, fresh_user):
 
 
 def test_credencial_padrao_admin_senha123_nao_esta_ativa(admin):
-    """/rodar-seed não deveria (re)criar o usuário admin@cet.gov.br com a senha
-    fixa 'senha123'. Se o admin padrão não existe (ex.: foi renomeado/removido em
-    produção), o seed o recria com credencial pública. Aqui só verificamos que,
-    após o seed, o login admin@cet.gov.br/senha123 NÃO funciona."""
-    import requests
-    from conftest import BASE_URL
+    """/criar-admin e o seed criam admin@cet.gov.br com a senha fixa 'senha123'
+    (pública no código) e nada obriga a trocá-la. Após o bootstrap/seed, o login
+    admin@cet.gov.br/senha123 NÃO deveria funcionar."""
     admin.post('/rodar-seed')
     r = requests.post(BASE_URL + '/auth/login',
                       json={'email': 'admin@cet.gov.br', 'senha': 'senha123'})
     assert r.status_code == 401, (
         'Credencial padrão admin@cet.gov.br/senha123 está ativa após o seed/bootstrap')
-
-
-@pytest.mark.parametrize('pagina', ['/', '/dashboard', '/ronda', '/paciente', '/entrevista',
-                                    '/stats', '/admin', '/tutorial', '/treinamento'])
-def test_paginas_frontend(anon, pagina):
-    r = anon.get(pagina)
-    assert r.status_code == 200
-    assert 'text/html' in r.headers['Content-Type']
-    assert r.headers.get('Cache-Control') == 'no-cache'
-
-
-@pytest.mark.parametrize('arq', ['api.js', 'auth.js', 'dashboard.js', 'entrevista.js',
-                                 'filtros.js', 'paciente.js', 'ronda.js', 'stats.js', 'admin.js'])
-def test_js_estatico(anon, arq):
-    assert anon.get(f'/static/js/{arq}').status_code == 200
-
-
-def test_path_traversal_estatico(anon):
-    for c in ('/static/js/../../app.py', '/static/js/..%2f..%2fapp.py',
-              '/static/css/..%2f..%2fconfig.py'):
-        r = anon.get(c)
-        assert r.status_code in (400, 404), c
-        assert 'SECRET_KEY' not in r.text
