@@ -56,6 +56,23 @@ Checklist de teste no staging após o deploy:
    `cet_admin` no banco). **Trocar a senha padrão logo em seguida.**
 6. Popular dados de teste: logar como `cet_admin` e chamar `/rodar-seed`.
 
+## Variáveis obrigatórias em produção
+`SECRET_KEY` e `JWT_SECRET_KEY` **precisam** estar definidas no Railway (produção
+e staging, com valores diferentes entre si e entre ambientes). Com
+`create_app('production')`, a aplicação **recusa subir** se alguma estiver
+ausente, vazia ou igual ao valor padrão de `config.py` — esses padrões são
+públicos (estão no código) e permitiriam forjar tokens de qualquer perfil.
+
+Gerar um valor:
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Trocar `JWT_SECRET_KEY` invalida os tokens emitidos: todos precisam logar de novo.
+
+O `railway.toml` define `healthcheckPath = "/health"`: um deploy que não sobe
+(ex.: variável faltando) falha no healthcheck e a versão anterior continua no ar.
+
 ## Endpoints operacionais (restritos a `cet_admin`)
 | Endpoint          | Acesso                                                        |
 |-------------------|---------------------------------------------------------------|
