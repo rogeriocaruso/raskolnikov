@@ -33,6 +33,11 @@ def _migrar_colunas(db):
             ('geo_lat_fim',       'FLOAT'),
             ('geo_lng_fim',       'FLOAT'),
             ('geo_precisao_fim',  'FLOAT'),
+            ('potenciais_novos',          'INTEGER'),
+            ('potenciais_acompanhamento', 'INTEGER'),
+        ],
+        'paciente': [
+            ('ronda_id', 'INTEGER REFERENCES ronda(id)'),
         ],
         'entrevista_familiar': [
             ('cim_absoluta', 'BOOLEAN'),
@@ -92,6 +97,7 @@ def _migrar_constraint_paciente(db, inspector):
                     updated_at DATETIME,
                     arquivado BOOLEAN NOT NULL DEFAULT 0,
                     observacoes TEXT,
+                    ronda_id INTEGER REFERENCES ronda(id),
                     CONSTRAINT uq_nome_prontuario_edot UNIQUE (nome, prontuario, edot_id)
                 )
             """))
