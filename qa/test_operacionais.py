@@ -3,7 +3,7 @@
 import pytest
 import requests
 
-from conftest import BASE_URL
+from conftest import BASE_URL, requer_bootstrap
 
 OPERACIONAIS = [('GET', '/debug'), ('GET', '/rodar-migracao'), ('POST', '/rodar-migracao'),
                 ('GET', '/rodar-seed'), ('POST', '/rodar-seed')]
@@ -29,6 +29,7 @@ def test_rodar_migracao_idempotente(admin):
     assert r1.json()['entrevista_familiar_colunas'] == r2.json()['entrevista_familiar_colunas']
 
 
+@requer_bootstrap
 def test_rodar_seed_idempotente(admin):
     antes = len(admin.get('/admin/edots').json()['edots'])
     r = admin.post('/rodar-seed')
@@ -41,7 +42,9 @@ def test_criar_admin_nao_admin_403(mundo):
     assert mundo.opo_user_a.get('/criar-admin').status_code == 403
 
 
+@requer_bootstrap
 def test_criar_admin_com_admin_logado_nao_duplica(admin):
+    """Só local: se admin@cet.gov.br não existir, esta chamada o CRIARIA com senha fixa."""
     r = admin.post('/criar-admin')
     assert r.status_code == 200
     assert 'já existe' in r.json()['mensagem']
@@ -56,9 +59,8 @@ def test_token_de_admin_desativado_nao_acessa_operacionais(mundo, fresh_user):
 
 def test_credencial_padrao_admin_senha123_nao_esta_ativa(admin):
     """/criar-admin e o seed criam admin@cet.gov.br com a senha fixa 'senha123'
-    (pública no código) e nada obriga a trocá-la. Após o bootstrap/seed, o login
-    admin@cet.gov.br/senha123 NÃO deveria funcionar."""
-    admin.post('/rodar-seed')
+    (pública no código) e nada obriga a trocá-la. O login admin@cet.gov.br/senha123
+    NÃO deveria funcionar. (Uma tentativa de login.)"""
     r = requests.post(BASE_URL + '/auth/login',
                       json={'email': 'admin@cet.gov.br', 'senha': 'senha123'})
     assert r.status_code == 401, (

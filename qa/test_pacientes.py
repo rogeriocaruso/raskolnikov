@@ -13,7 +13,7 @@ ARQUIVAVEIS = ['pausar_acompanhamento', 'me_sem_confirmacao', 'me_confirmado', '
 
 
 def base(mundo, **extra):
-    d = dict(nome='AB', prontuario='P' + uid(), edot_id=mundo.edot_a1['id'], status='sedacao_continua')
+    d = dict(nome='QA-AB', prontuario='QA-P' + uid(), edot_id=mundo.edot_a1['id'], status='sedacao_continua')
     d.update(extra)
     return d
 
@@ -22,12 +22,12 @@ def base(mundo, **extra):
 
 def test_criar_paciente_completo(mundo):
     r = mundo.membro_a1.post('/patients/', json=base(
-        mundo, nome='  jd  ', prontuario=' abc' + uid(), setor_id=mundo.setor_a1['id'],
+        mundo, nome='  QA-jd  ', prontuario=' qa-abc' + uid(), setor_id=mundo.setor_a1['id'],
         data_nascimento='1970-01-31', data_internacao='2026-12-01T10:30', causa_morte='AVC',
         observacoes='obs'))
     assert r.status_code == 201
     p = r.json()['paciente']
-    assert p['nome'] == 'jd' and p['prontuario'].startswith('ABC')
+    assert p['nome'] == 'QA-jd' and p['prontuario'].startswith('QA-ABC')
     assert p['data_nascimento'] == '1970-01-31' and p['data_internacao'].startswith('2026-12-01T10:30')
     assert p['setor_nome'] == mundo.setor_a1['nome']
     h = mundo.membro_a1.get(f'/patients/{p["id"]}/historico').json()['historico']
@@ -114,7 +114,7 @@ def test_data_nascimento_no_futuro_rejeitada(mundo):
 
 
 def test_unicode_e_html_armazenados_literalmente(mundo):
-    nome = 'Ção <b>漢字</b> 🫀'
+    nome = 'QA-Ção <b>漢字</b> 🫀'
     p = novo_paciente(mundo.coord_a1, mundo.edot_a1['id'], nome=nome)
     assert mundo.coord_a1.get(f'/patients/{p["id"]}').json()['paciente']['nome'] == nome
 
@@ -123,7 +123,7 @@ def test_duplicidade_409(mundo):
     d = base(mundo)
     assert mundo.coord_a1.post('/patients/', json=d).status_code == 201
     assert mundo.coord_a1.post('/patients/', json=d).status_code == 409
-    d2 = dict(d, nome='OUTRO')
+    d2 = dict(d, nome='QA-OUTRO')
     assert mundo.coord_a1.post('/patients/', json=d2).status_code == 409
     # mesmo prontuário em outra EDOT é permitido
     assert mundo.coord_b1.post('/patients/', json=dict(d, edot_id=mundo.edot_b1['id'])).status_code == 201
@@ -297,7 +297,7 @@ def test_listagem_filtros(mundo):
 
 @pytest.mark.parametrize('qs', ['page=abc', 'per_page=abc', 'page=-1', 'per_page=0', 'per_page=-5',
                                 'per_page=100000', 'page=99999', 'data_inicio=lixo', 'dias=abc',
-                                'search=%25%27%22', 'status=%00', 'edot_id=abc'])
+                                'search=%25%27%22', 'search=%00', 'status=%00', 'edot_id=abc'])
 def test_listagem_parametros_estranhos_sem_500(mundo, qs):
     r = mundo.coord_a1.get(f'/patients/?{qs}')
     assert r.status_code in (200, 400), f'{qs} → {r.status_code}'

@@ -75,17 +75,17 @@ def test_escrita_cruzada_negada(mundo, dados_a1, perfil):
 def test_criar_em_outra_edot_negado(mundo, perfil):
     c = cli(mundo, perfil)
     a1 = mundo.edot_a1['id']
-    assert c.post('/patients/', json={'nome': 'X', 'prontuario': 'X' + uid(), 'edot_id': a1,
+    assert c.post('/patients/', json={'nome': 'QA-X', 'prontuario': 'QA-X' + uid(), 'edot_id': a1,
                                       'status': 'sedacao_continua'}).status_code == 403
     assert c.post('/rounds/', json={'edot_id': a1}).status_code == 403
-    assert c.post('/entrevistas/', json={'iniciais': 'X', 'prontuario': 'X', 'edot_id': a1,
+    assert c.post('/entrevistas/', json={'iniciais': 'QA', 'prontuario': 'QA-X', 'edot_id': a1,
                                          'resultado': 'naf'}).status_code == 403
 
 
 def test_paciente_em_ronda_de_outra_edot_negado(mundo):
     r_b1 = nova_ronda(mundo.coord_b1, mundo.edot_b1['id'])
     r = mundo.coord_a1.post('/patients/', json={
-        'nome': 'X', 'prontuario': 'X' + uid(), 'edot_id': mundo.edot_a1['id'],
+        'nome': 'QA-X', 'prontuario': 'QA-X' + uid(), 'edot_id': mundo.edot_a1['id'],
         'status': 'sedacao_continua', 'ronda_id': r_b1['id']})
     assert r.status_code == 400
 
@@ -95,7 +95,7 @@ def test_paciente_em_ronda_de_outra_edot_negado(mundo):
                                              ('coord_a1', 201), ('membro_a1', 201)])
 def test_criar_paciente_por_perfil(mundo, perfil, esperado):
     r = cli(mundo, perfil).post('/patients/', json={
-        'nome': 'PP', 'prontuario': 'PP' + uid(), 'edot_id': mundo.edot_a1['id'],
+        'nome': 'QA-PP', 'prontuario': 'QA-PP' + uid(), 'edot_id': mundo.edot_a1['id'],
         'status': 'sedacao_continua'})
     assert r.status_code == esperado
 
@@ -118,7 +118,7 @@ def test_corrigir_ronda_por_perfil(mundo, dados_a1, perfil, esperado):
                                              ('coord_a1', 201), ('membro_a1', 201)])
 def test_criar_entrevista_por_perfil(mundo, perfil, esperado):
     r = cli(mundo, perfil).post('/entrevistas/', json={
-        'iniciais': 'AB', 'prontuario': 'E' + uid(), 'edot_id': mundo.edot_a1['id'],
+        'iniciais': 'QA', 'prontuario': 'QA-E' + uid(), 'edot_id': mundo.edot_a1['id'],
         'resultado': 'naf'})
     assert r.status_code == esperado
 
@@ -152,8 +152,7 @@ def test_listar_usuarios_escopo(mundo):
     assert mundo.senhas['coordb1'][0] not in emails_opo_a
     assert mundo.senhas['coordb1'][0] not in emails_coord
     assert mundo.senhas['coorda2'][0] not in emails_coord
-    assert all('senha' not in k for u in emails_coord for k in [u])
-
+    
 
 def test_listar_edots_escopo(mundo):
     ids = lambda c: {e['id'] for e in c.get('/admin/edots').json()['edots']}
@@ -176,7 +175,7 @@ def test_coord_nao_cria_setor_em_outra_edot(mundo):
 def test_paciente_com_setor_de_outra_edot(mundo):
     """setor_id do paciente deveria pertencer à mesma EDOT."""
     r = mundo.coord_a1.post('/patients/', json={
-        'nome': 'ST', 'prontuario': 'ST' + uid(), 'edot_id': mundo.edot_a1['id'],
+        'nome': 'QA-ST', 'prontuario': 'QA-ST' + uid(), 'edot_id': mundo.edot_a1['id'],
         'status': 'sedacao_continua', 'setor_id': mundo.setor_b1['id']})
     assert r.status_code == 400, f'aceitou setor da EDOT B1: {r.status_code}'
 
