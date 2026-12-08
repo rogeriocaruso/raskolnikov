@@ -158,6 +158,9 @@ class Paciente(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     arquivado = db.Column(db.Boolean, default=False, nullable=False)
     observacoes = db.Column(db.Text, nullable=True)
+    # Ronda em que o caso foi registrado (nulo para cadastros fora de ronda
+    # e para pacientes anteriores a esta coluna).
+    ronda_id = db.Column(db.Integer, db.ForeignKey('ronda.id'), nullable=True)
 
     edot = db.relationship('EDOT', back_populates='pacientes')
     setor = db.relationship('Setor')
@@ -191,6 +194,7 @@ class Paciente(db.Model):
             updated_at=self.updated_at.isoformat() if self.updated_at else None,
             arquivado=self.arquivado,
             observacoes=self.observacoes,
+            ronda_id=self.ronda_id,
         )
         if include_historico:
             d['historico'] = [h.to_dict() for h in self.historico]
@@ -294,7 +298,12 @@ class Ronda(db.Model):
     data_fim = db.Column(db.DateTime, nullable=True)
     observacoes = db.Column(db.Text, nullable=True)
     leitos_visitados = db.Column(db.Integer, nullable=True)
+    # Total = novos + em acompanhamento (mantido para relatórios existentes)
     potenciais_encontrados = db.Column(db.Integer, nullable=False, default=0)
+    # Casos registrados nesta ronda (Paciente.ronda_id == id)
+    potenciais_novos = db.Column(db.Integer, nullable=True)
+    # Casos anteriores da EDOT que seguem ativos (não arquivados) no encerramento
+    potenciais_acompanhamento = db.Column(db.Integer, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     # Geolocalização — capturada pelo navegador ao iniciar e ao encerrar a ronda
@@ -324,6 +333,8 @@ class Ronda(db.Model):
             observacoes=self.observacoes,
             leitos_visitados=self.leitos_visitados,
             potenciais_encontrados=self.potenciais_encontrados,
+            potenciais_novos=self.potenciais_novos,
+            potenciais_acompanhamento=self.potenciais_acompanhamento,
             created_at=self.created_at.isoformat(),
             geo_lat_inicio=self.geo_lat_inicio,
             geo_lng_inicio=self.geo_lng_inicio,

@@ -115,7 +115,10 @@ async function abrirDetalhe(rondaId) {
 
     if (!aberta) {
       const alerta = document.getElementById('alerta-detalhe');
-      alerta.textContent = `Ronda encerrada. Leitos visitados: ${rondaAtual.leitos_visitados ?? '—'} · Potenciais encontrados: ${rondaAtual.potenciais_encontrados ?? 0}`;
+      const detalhePot = (rondaAtual.potenciais_novos != null && rondaAtual.potenciais_acompanhamento != null)
+        ? ` (${rondaAtual.potenciais_novos} novos · ${rondaAtual.potenciais_acompanhamento} em acompanhamento)`
+        : '';
+      alerta.textContent = `Ronda encerrada. Leitos visitados: ${rondaAtual.leitos_visitados ?? '—'} · Potenciais encontrados: ${rondaAtual.potenciais_encontrados ?? 0}${detalhePot}`;
       alerta.className = 'alerta alerta-aviso visivel';
     }
 
@@ -415,15 +418,40 @@ document.getElementById('form-ronda').addEventListener('submit', async e => {
 });
 
 // ── Modal: Encerrar ronda ────────────────────────────────────────────────────
-function abrirModalEncerrar(id, semPd = false) {
+function atualizarTotalPotenciais() {
+  const novos = +(document.getElementById('e-pot-novos').value || 0);
+  const acomp = +(document.getElementById('e-pot-acomp').value || 0);
+  document.getElementById('e-pot-total').textContent = `Total: ${novos + acomp}`;
+}
+document.getElementById('e-pot-novos').addEventListener('input', atualizarTotalPotenciais);
+document.getElementById('e-pot-acomp').addEventListener('input', atualizarTotalPotenciais);
+
+async function abrirModalEncerrar(id, semPd = false) {
   document.getElementById('encerrar-id').value = id;
   document.getElementById('e-leitos').value = '0';
-  document.getElementById('e-potenciais').value = '0';
+  document.getElementById('e-pot-novos').value = '0';
+  document.getElementById('e-pot-acomp').value = '0';
+  document.getElementById('e-pot-origem').textContent = 'Calculando a partir dos casos registrados…';
+  atualizarTotalPotenciais();
   document.getElementById('e-obs').value = semPd
     ? 'Nenhum potencial doador identificado nesta ronda.'
     : '';
   document.getElementById('alerta-encerrar').className = 'alerta';
   document.getElementById('modal-encerrar').style.display = 'flex';
+
+  // Pré-preenche com a contagem atual do servidor; a equipe pode corrigir.
+  try {
+    const d = await Api.obterRonda(id);
+    const c = d.contagem_sugerida || {};
+    document.getElementById('e-pot-novos').value = c.novos ?? 0;
+    document.getElementById('e-pot-acomp').value = c.acompanhamento ?? 0;
+    document.getElementById('e-pot-origem').textContent =
+      'Preenchido automaticamente pelos casos do sistema. Corrija se necessário.';
+  } catch (_) {
+    document.getElementById('e-pot-origem').textContent =
+      'Não foi possível calcular automaticamente. Informe os valores.';
+  }
+  atualizarTotalPotenciais();
 }
 
 // Botão "Registrar ronda sem PD" no estado vazio
@@ -448,7 +476,8 @@ document.getElementById('form-encerrar').addEventListener('submit', async e => {
 
   const id     = +document.getElementById('encerrar-id').value;
   const leitos = +(document.getElementById('e-leitos').value || 0);
-  const pot    = +(document.getElementById('e-potenciais').value || 0);
+  const novos  = +(document.getElementById('e-pot-novos').value || 0);
+  const acomp  = +(document.getElementById('e-pot-acomp').value || 0);
   const obs    = document.getElementById('e-obs').value.trim() || null;
 
   btn.disabled = true;
@@ -458,7 +487,13 @@ document.getElementById('form-encerrar').addEventListener('submit', async e => {
   const geo = await capturarGeolocalizacao();
   alerta.className = 'alerta';
   try {
-    const payload = { leitos_visitados: leitos, potenciais_encontrados: pot, observacoes: obs, ...geo };
+    const payload = {
+      leitos_visitados: leitos,
+      potenciais_novos: novos,
+      potenciais_acompanhamento: acomp,
+      observacoes: obs,
+      ...geo,
+    };
     await Api.encerrarRonda(id, payload);
     fecharModalEncerrar();
     await abrirDetalhe(id);
@@ -505,6 +540,8 @@ document.getElementById('form-paciente-ronda').addEventListener('submit', async 
     nome:            document.getElementById('rp-nome').value.trim(),
     prontuario:      document.getElementById('rp-prontuario').value.trim(),
     edot_id:         rondaAtual?.edot_id || usuario?.edot_id,
+    // Vincula o caso à ronda aberta, para a contagem de "novos" no encerramento
+    ronda_id:        rondaAtual && !rondaAtual.data_fim ? rondaAtual.id : null,
     status:          document.getElementById('rp-status').value || 'potencial_doador',
     data_nascimento: document.getElementById('rp-nascimento').value || null,
     data_internacao: document.getElementById('rp-internacao').value || null,
