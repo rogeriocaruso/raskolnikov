@@ -1,9 +1,135 @@
 import os
-from flask import Flask
-from flask_jwt_extended import JWTManager
+from flask import Flask, jsonify, send_from_directory, request
+from functools import wraps
+from flask_jwt_extended import JWTManager, verify_jwt_in_request, get_jwt_identity
 from flask_migrate import Migrate
+from flask_cors import CORS
 from config import config_map
 from models import db
+
+FRONTEND_DIR = os.path.join(os.path.dirname(__file__), 'frontend')
+
+
+def _migrar_colunas(db):
+    """Adiciona colunas novas em tabelas já existentes (idempotente).
+
+    Cada ALTER roda em sua PRÓPRIA transação: no PostgreSQL uma transação
+    abortada invalida o commit inteiro, então uma migração que falha não pode
+    desfazer as demais. (Era essa a causa de as colunas de CIM sumirem: o
+    DROP TABLE do SQLite abortava a transação compartilhada no Postgres.)
+    """
+    from sqlalchemy import inspect, text
+    try:
+        inspector = inspect(db.engine)
+    except Exception as e:
+        print(f'[migração] inspeção falhou (ignorado): {e}')
+        return
+
+    novas = {
+        'ronda': [
+            ('geo_lat_inicio',    'FLOAT'),
+            ('geo_lng_inicio',    'FLOAT'),
+            ('geo_precisao_inicio', 'FLOAT'),
+            ('geo_lat_fim',       'FLOAT'),
+            ('geo_lng_fim',       'FLOAT'),
+            ('geo_precisao_fim',  'FLOAT'),
+        ],
+        'entrevista_familiar': [
+            ('cim_absoluta', 'BOOLEAN'),
+            ('cim_motivo',   'TEXT'),
+        ],
+    }
+    for tabela, colunas in novas.items():
+        try:
+            existentes = {c['name'] for c in inspector.get_columns(tabela)}
+        except Exception:
+            continue  # tabela ainda não existe
+        for col, tipo in colunas:
+            if col in existentes:
+                continue
+            try:
+                with db.engine.begin() as conn:
+                    conn.execute(text(f'ALTER TABLE {tabela} ADD COLUMN {col} {tipo}'))
+                print(f'[migração] {tabela}.{col} adicionada')
+            except Exception as e:
+                print(f'[migração] {tabela}.{col} falhou (ignorado): {e}')
+
+    _migrar_constraint_paciente(db, inspector)
+
+
+def _migrar_constraint_paciente(db, inspector):
+    """Atualiza a constraint de unicidade do paciente para (nome, prontuario,
+    edot_id). A recriação de tabela só é válida no SQLite; no PostgreSQL esse
+    DROP TABLE quebra as FKs e aborta a transação, então NÃO deve rodar — a
+    constraint antiga (prontuario, edot_id) permanece, mais restritiva e
+    inofensiva (a duplicidade por iniciais já é checada em routes/patients.py).
+    """
+    from sqlalchemy import text
+    if db.engine.dialect.name != 'sqlite':
+        return
+    try:
+        idxs = {i['name'] for i in inspector.get_indexes('paciente')}
+        if 'uq_nome_prontuario_edot' in idxs or 'uq_prontuario_edot' not in idxs:
+            return  # já migrado ou constraint customizada — nada a fazer
+        print('[migração] atualizando constraint de unicidade da tabela paciente...')
+        with db.engine.begin() as conn:
+            conn.execute(text("CREATE TABLE paciente_new AS SELECT * FROM paciente"))
+            conn.execute(text("DROP TABLE paciente"))
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS paciente (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    nome VARCHAR(200) NOT NULL,
+                    data_nascimento DATE,
+                    prontuario VARCHAR(50) NOT NULL,
+                    edot_id INTEGER NOT NULL REFERENCES edot(id),
+                    setor_id INTEGER REFERENCES setor(id),
+                    causa_morte TEXT,
+                    status VARCHAR(30) NOT NULL DEFAULT 'potencial_doador',
+                    data_internacao DATETIME,
+                    created_by INTEGER NOT NULL REFERENCES usuario(id),
+                    updated_by INTEGER REFERENCES usuario(id),
+                    created_at DATETIME,
+                    updated_at DATETIME,
+                    arquivado BOOLEAN NOT NULL DEFAULT 0,
+                    observacoes TEXT,
+                    CONSTRAINT uq_nome_prontuario_edot UNIQUE (nome, prontuario, edot_id)
+                )
+            """))
+            conn.execute(text("INSERT INTO paciente SELECT * FROM paciente_new"))
+            conn.execute(text("DROP TABLE paciente_new"))
+        print('[migração] constraint de unicidade do paciente atualizada.')
+    except Exception as e:
+        print(f'[migração] constraint paciente erro (ignorado): {e}')
+
+
+def _usuario_cet_admin_logado():
+    """Valida o JWT da requisição e confirma no banco que o usuário existe,
+    está ativo e é cet_admin. Retorna (usuario, None) ou (None, resposta_erro).
+    Consulta o banco (e não só os claims do token) para que um admin
+    desativado ou rebaixado perca o acesso na hora, sem esperar o token expirar."""
+    from models import Usuario
+    try:
+        verify_jwt_in_request()
+    except Exception:
+        return None, (jsonify(erro='Login necessário (token ausente ou inválido)'), 401)
+    try:
+        usuario = db.session.get(Usuario, int(get_jwt_identity()))
+    except (TypeError, ValueError):
+        usuario = None
+    if not usuario or not usuario.ativo or usuario.perfil != 'cet_admin':
+        return None, (jsonify(erro='Acesso restrito a cet_admin'), 403)
+    return usuario, None
+
+
+def exige_cet_admin(fn):
+    """Protege um endpoint operacional: exige login com perfil cet_admin."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        _, erro = _usuario_cet_admin_logado()
+        if erro:
+            return erro
+        return fn(*args, **kwargs)
+    return wrapper
 
 
 def create_app(env=None):
@@ -14,13 +140,149 @@ def create_app(env=None):
     db.init_app(app)
     JWTManager(app)
     Migrate(app, db)
+    CORS(app)
+
+    # Cria tabelas que ainda não existem e adiciona colunas novas.
+    # Try/except SEPARADOS: se create_all falhar, a migração de colunas ainda roda.
+    with app.app_context():
+        try:
+            db.create_all()
+        except Exception as e:
+            print(f'[startup] create_all erro (ignorado): {e}')
+        try:
+            _migrar_colunas(db)
+        except Exception as e:
+            print(f'[startup] migração erro (ignorado): {e}')
 
     from routes.auth import auth_bp
     from routes.patients import patients_bp
+    from routes.rounds import rounds_bp
+    from routes.stats import stats_bp
+    from routes.admin import admin_bp
+    from routes.entrevistas import entrevistas_bp
+    from routes.reports import reports_bp
     app.register_blueprint(auth_bp, url_prefix='/auth')
     app.register_blueprint(patients_bp, url_prefix='/patients')
+    app.register_blueprint(rounds_bp, url_prefix='/rounds')
+    app.register_blueprint(stats_bp, url_prefix='/stats')
+    app.register_blueprint(admin_bp, url_prefix='/admin')
+    app.register_blueprint(entrevistas_bp, url_prefix='/entrevistas')
+    app.register_blueprint(reports_bp, url_prefix='/reports')
 
-    with app.app_context():
-        db.create_all()
+    @app.route('/health')
+    def health():
+        return jsonify(
+            status='ok',
+            version='v2',
+            environment=os.environ.get('RAILWAY_ENVIRONMENT_NAME', 'local'),
+            commit=(os.environ.get('RAILWAY_GIT_COMMIT_SHA', '') or '')[:7] or None,
+        ), 200
+
+    @app.route('/debug')
+    @exige_cet_admin
+    def debug():
+        try:
+            from models import Usuario
+            total_usuarios = Usuario.query.count()
+            db_url = app.config.get('SQLALCHEMY_DATABASE_URI', '')
+            tipo_banco = 'postgresql' if 'postgresql' in db_url else 'sqlite'
+            admin_existe = Usuario.query.filter_by(email='admin@cet.gov.br').first() is not None
+            return jsonify(
+                banco=tipo_banco,
+                flask_env=os.environ.get('FLASK_ENV', 'nao definido'),
+                total_usuarios=total_usuarios,
+                admin_existe=admin_existe,
+            ), 200
+        except Exception as e:
+            return jsonify(erro=str(e)), 500
+
+    @app.route('/criar-admin', methods=['GET', 'POST'])
+    def criar_admin():
+        # Bootstrap: sem nenhum cet_admin ativo no banco não há como fazer login,
+        # então a criação inicial fica liberada. Existindo um, exige login cet_admin.
+        try:
+            from models import Usuario
+            if Usuario.query.filter_by(perfil='cet_admin', ativo=True).first():
+                _, erro = _usuario_cet_admin_logado()
+                if erro:
+                    return erro
+            if Usuario.query.filter_by(email='admin@cet.gov.br').first():
+                return jsonify(mensagem='Admin já existe'), 200
+            admin = Usuario(
+                nome='Administrador CET',
+                email='admin@cet.gov.br',
+                perfil='cet_admin',
+            )
+            admin.set_senha('senha123')
+            db.session.add(admin)
+            db.session.commit()
+            return jsonify(mensagem='Admin criado com sucesso!'), 201
+        except Exception as e:
+            return jsonify(erro=str(e)), 500
+
+    # ── Frontend estático ──────────────────────────────────────────────────
+    def _sem_cache(resp):
+        # Força revalidação por ETag a cada carga, para que HTML e JS/CSS nunca
+        # fiquem dessincronizados em cache do navegador/CDN após um deploy.
+        resp.headers['Cache-Control'] = 'no-cache'
+        return resp
+
+    @app.route('/')
+    def index():
+        return _sem_cache(send_from_directory(FRONTEND_DIR, 'index.html'))
+
+    @app.route('/dashboard')
+    @app.route('/ronda')
+    @app.route('/paciente')
+    @app.route('/entrevista')
+    @app.route('/stats')
+    @app.route('/admin')
+    @app.route('/tutorial')
+    @app.route('/treinamento')
+    def frontend_pages():
+        page = request.path.lstrip('/') or 'dashboard'
+        return _sem_cache(send_from_directory(FRONTEND_DIR, f'{page}.html'))
+
+    @app.route('/static/css/<path:filename>')
+    def static_css(filename):
+        return _sem_cache(send_from_directory(os.path.join(FRONTEND_DIR, 'css'), filename))
+
+    @app.route('/static/js/<path:filename>')
+    def static_js(filename):
+        return _sem_cache(send_from_directory(os.path.join(FRONTEND_DIR, 'js'), filename))
+
+    @app.route('/rodar-migracao', methods=['GET', 'POST'])
+    @exige_cet_admin
+    def rodar_migracao():
+        """Força a migração de colunas e retorna o estado atual da tabela
+        entrevista_familiar — gatilho manual/verificação (idempotente)."""
+        try:
+            _migrar_colunas(db)
+            from sqlalchemy import inspect
+            cols = sorted(c['name'] for c in inspect(db.engine).get_columns('entrevista_familiar'))
+            tem_cim = 'cim_absoluta' in cols and 'cim_motivo' in cols
+            return jsonify(
+                mensagem='Migração executada',
+                entrevista_familiar_colunas=cols,
+                cim_ok=tem_cim,
+            ), 200
+        except Exception as e:
+            return jsonify(erro=str(e)), 500
+
+    @app.route('/rodar-seed', methods=['GET', 'POST'])
+    @exige_cet_admin
+    def rodar_seed():
+        try:
+            from seed import seed, seed_setores
+            seed()
+            setores_criados = seed_setores()
+            from models import OPO, EDOT
+            total_opos  = OPO.query.count()
+            total_edots = EDOT.query.count()
+            return jsonify(
+                mensagem=f'Seed concluído! {total_opos} OPOs, {total_edots} EDOTs, {setores_criados} setores criados.'
+            ), 200
+        except Exception as e:
+            return jsonify(erro=str(e)), 500
 
     return app

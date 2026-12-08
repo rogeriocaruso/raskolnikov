@@ -4,7 +4,7 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 from sqlalchemy import or_
 
-from models import db, Paciente, PacienteHistorico, Setor, Usuario, EDOT, STATUS_PACIENTE
+from models import db, Paciente, PacienteHistorico, Setor, Usuario, EDOT, STATUS_PACIENTE, STATUS_ARQUIVAVEIS
 
 patients_bp = Blueprint('patients', __name__)
 
@@ -28,7 +28,7 @@ def _check_edot_access(claims, edot_id):
     perfil = claims.get('perfil')
     if perfil == 'cet_admin':
         return True
-    if perfil == 'opo_auditor':
+    if perfil == 'opo':
         edot = EDOT.query.get(edot_id)
         return edot is not None and edot.opo_id == claims.get('opo_id')
     return claims.get('edot_id') == edot_id
@@ -67,23 +67,24 @@ def _parse_datetime(value):
 @patients_bp.route('/', methods=['GET'])
 @jwt_required()
 def listar_pacientes():
-    """Lista pacientes ativos do dashboard, filtrado por perfil do usuário."""
+    """Lista pacientes, filtrada por perfil, OPO, Hospital e período."""
+    from routes.report_utils import resolver_edot_ids, resolver_periodo
+
     claims = _get_claims()
-    perfil = claims.get('perfil')
+    opo_id  = request.args.get('opo_id', type=int)
+    edot_id = request.args.get('edot_id', type=int)
+    edot_ids = resolver_edot_ids(claims, opo_id=opo_id, edot_id=edot_id)
+    if not edot_ids:
+        edot_ids = [-1]
 
     query = Paciente.query.filter_by(arquivado=False)
+    query = query.filter(Paciente.edot_id.in_(edot_ids))
 
-    if perfil in ('edot_membro', 'edot_coord'):
-        query = query.filter_by(edot_id=claims.get('edot_id'))
-    elif perfil == 'opo_auditor':
-        edot_ids = [
-            e.id for e in EDOT.query.filter_by(opo_id=claims.get('opo_id')).all()
-        ]
-        query = query.filter(Paciente.edot_id.in_(edot_ids))
-
-    edot_filter = request.args.get('edot_id', type=int)
-    if edot_filter:
-        query = query.filter_by(edot_id=edot_filter)
+    desde, ate, _ = resolver_periodo(request.args)
+    if desde:
+        query = query.filter(Paciente.created_at >= desde)
+    if ate:
+        query = query.filter(Paciente.created_at <= ate)
 
     search = request.args.get('search', '').strip()
     if search:
@@ -113,9 +114,9 @@ def listar_pacientes():
 @patients_bp.route('/', methods=['POST'])
 @jwt_required()
 def criar_paciente():
-    """Cria um novo paciente. Apenas edot_coord e cet_admin."""
+    """Cria um novo paciente. Apenas edot_coord, edot_membro e cet_admin."""
     claims = _get_claims()
-    if claims.get('perfil') not in ('cet_admin', 'edot_coord'):
+    if claims.get('perfil') not in ('edot_coord', 'edot_membro'):
         return jsonify(erro='Sem permissão'), 403
 
     data = request.get_json(silent=True) or {}
@@ -128,16 +129,24 @@ def criar_paciente():
     if not _check_edot_access(claims, edot_id):
         return jsonify(erro='Sem acesso a esta EDOT'), 403
 
+    nome = data['nome'].strip()
     prontuario = data['prontuario'].upper().strip()
-    if Paciente.query.filter_by(prontuario=prontuario, edot_id=edot_id).first():
-        return jsonify(erro='Prontuário já cadastrado nesta EDOT'), 409
+
+    if Paciente.query.filter_by(nome=nome, prontuario=prontuario, edot_id=edot_id).first():
+        return jsonify(erro='Paciente com estas iniciais e prontuário já cadastrado nesta EDOT'), 409
+
+    conflito_pront = Paciente.query.filter_by(prontuario=prontuario, edot_id=edot_id).filter_by(arquivado=False).first()
+    if conflito_pront:
+        return jsonify(
+            erro=f'Prontuário {prontuario} já pertence ao paciente "{conflito_pront.nome}" nesta EDOT'
+        ), 409
 
     status = data.get('status', 'potencial_doador')
     if status not in STATUS_PACIENTE:
         return jsonify(erro=f'Status inválido: {status}'), 400
 
     paciente = Paciente(
-        nome=data['nome'],
+        nome=nome,
         prontuario=prontuario,
         edot_id=edot_id,
         setor_id=data.get('setor_id'),
@@ -171,7 +180,7 @@ def obter_paciente(paciente_id):
 def atualizar_paciente(paciente_id):
     """Atualiza campos do paciente e registra histórico por campo alterado."""
     claims = _get_claims()
-    if claims.get('perfil') not in ('cet_admin', 'edot_coord'):
+    if claims.get('perfil') not in ('edot_coord', 'edot_membro', 'opo'):
         return jsonify(erro='Sem permissão'), 403
 
     paciente = Paciente.query.get_or_404(paciente_id)
@@ -213,7 +222,7 @@ def atualizar_paciente(paciente_id):
 def arquivar_paciente(paciente_id):
     """Arquiva (soft delete) um paciente."""
     claims = _get_claims()
-    if claims.get('perfil') not in ('cet_admin', 'edot_coord'):
+    if claims.get('perfil') not in ('edot_coord', 'edot_membro'):
         return jsonify(erro='Sem permissão'), 403
 
     paciente = Paciente.query.get_or_404(paciente_id)
@@ -221,6 +230,8 @@ def arquivar_paciente(paciente_id):
         return jsonify(erro='Sem acesso'), 403
     if paciente.arquivado:
         return jsonify(erro='Paciente já arquivado'), 409
+    if paciente.status not in STATUS_ARQUIVAVEIS:
+        return jsonify(erro='Paciente só pode ser arquivado quando em status: M.E. Sem Confirmação, M.E. Confirmado, M.E. Com Doação ou M.E. Sem Doação'), 409
 
     data = request.get_json(silent=True) or {}
     _write_historico(

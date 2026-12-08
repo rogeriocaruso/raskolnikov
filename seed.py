@@ -6,7 +6,7 @@ Uso:
 """
 import re
 from app import create_app
-from models import db, OPO, EDOT, Usuario
+from models import db, OPO, EDOT, Setor, Usuario
 
 OPOS = [
     {
@@ -178,10 +178,25 @@ def _gerar_sigla(nome, existentes):
 
 
 def seed():
-    app = create_app('development')
+    app = create_app()  # usa FLASK_ENV do ambiente (production no Railway)
     with app.app_context():
+        # Sempre garante que o admin existe, independente do resto
+        admin = Usuario.query.filter_by(email='admin@cet.gov.br').first()
+        if not admin:
+            admin = Usuario(
+                nome='Administrador CET',
+                email='admin@cet.gov.br',
+                perfil='cet_admin',
+            )
+            admin.set_senha('senha123')
+            db.session.add(admin)
+            db.session.commit()
+            print('Usuário admin criado: admin@cet.gov.br / senha123')
+        else:
+            print('Usuário admin já existe.')
+
         if OPO.query.first():
-            print('Seed já executado. Abortando para não duplicar dados.')
+            print('OPOs já existem. Pulando criação de hospitais.')
             return
 
         siglas_usadas = set()
@@ -210,18 +225,34 @@ def seed():
 
             print(f'OPO criada: {opo.nome} ({len(opo_data["hospitais"])} hospitais)')
 
-        admin = Usuario(
-            nome='Administrador CET',
-            email='admin@cet.gov.br',
-            perfil='cet_admin',
-        )
-        admin.set_senha('senha123')
-        db.session.add(admin)
-
         db.session.commit()
         print(f'\nTotal: {len(OPOS)} OPOs, {total_edots} EDOTs criadas.')
-        print('Usuário admin: admin@cet.gov.br / senha123')
+
+
+SETORES_PADRAO = [
+    'UTI Adulto',
+    'UTI Neonatal',
+    'Pronto-Socorro / Emergência',
+]
+
+
+def seed_setores():
+    """Cria setores padrão (UTI e Emergência) para todos os hospitais que ainda não os têm."""
+    app = create_app()
+    with app.app_context():
+        edots = EDOT.query.all()
+        criados = 0
+        for edot in edots:
+            nomes_existentes = {s.nome for s in Setor.query.filter_by(edot_id=edot.id).all()}
+            for nome_setor in SETORES_PADRAO:
+                if nome_setor not in nomes_existentes:
+                    db.session.add(Setor(nome=nome_setor, edot_id=edot.id))
+                    criados += 1
+        db.session.commit()
+        print(f'Setores criados: {criados} (em {len(edots)} EDOTs)')
+        return criados
 
 
 if __name__ == '__main__':
     seed()
+    seed_setores()
