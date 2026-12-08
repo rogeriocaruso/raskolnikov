@@ -16,11 +16,6 @@ def app(tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'test.db'}"
     monkeypatch.setattr(config.DevelopmentConfig, 'SQLALCHEMY_DATABASE_URI', url)
     monkeypatch.setattr(config.DevelopmentConfig, 'SQLALCHEMY_ECHO', False)
-    # connect_timeout só existe no psycopg2; o sqlite3 o rejeita. Enquanto
-    # config.py não separa as opções por banco (PR #5), o teste as fixa aqui.
-    monkeypatch.setattr(
-        config.DevelopmentConfig, 'SQLALCHEMY_ENGINE_OPTIONS', {'pool_pre_ping': True}
-    )
     app = create_app('development')
     app.config['TESTING'] = True
     yield app
