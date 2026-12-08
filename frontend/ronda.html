@@ -214,10 +214,21 @@
           <label for="e-leitos">Leitos Visitados</label>
           <input type="number" id="e-leitos" min="0" value="0">
         </div>
-        <div class="form-grupo">
-          <label for="e-potenciais">Potenciais Doadores encontrados nesta ronda</label>
-          <input type="number" id="e-potenciais" min="0" value="0">
-        </div>
+        <fieldset class="form-grupo" style="border:1px solid #e2e8f0;border-radius:6px;padding:.6rem .8rem">
+          <legend style="font-size:.85rem;padding:0 .3rem">Potenciais Doadores nesta ronda</legend>
+          <div style="display:flex;gap:.75rem;flex-wrap:wrap">
+            <div style="flex:1;min-width:8rem">
+              <label for="e-pot-novos">Novos (registrados nesta ronda)</label>
+              <input type="number" id="e-pot-novos" min="0" step="1" value="0">
+            </div>
+            <div style="flex:1;min-width:8rem">
+              <label for="e-pot-acomp">Em acompanhamento (casos anteriores ativos)</label>
+              <input type="number" id="e-pot-acomp" min="0" step="1" value="0">
+            </div>
+          </div>
+          <small id="e-pot-total" style="display:block;margin-top:.4rem;color:#5d6d7e">Total: 0</small>
+          <small id="e-pot-origem" style="display:block;color:#5d6d7e"></small>
+        </fieldset>
         <div class="form-grupo">
           <label for="e-obs">Observações finais</label>
           <textarea id="e-obs" placeholder="Resumo da ronda, intercorrências..."></textarea>

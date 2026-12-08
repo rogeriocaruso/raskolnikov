@@ -4,7 +4,7 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 from sqlalchemy import or_
 
-from models import db, Paciente, PacienteHistorico, Setor, Usuario, EDOT, STATUS_PACIENTE, STATUS_ARQUIVAVEIS
+from models import db, Paciente, PacienteHistorico, Setor, Usuario, EDOT, Ronda, STATUS_PACIENTE, STATUS_ARQUIVAVEIS
 
 patients_bp = Blueprint('patients', __name__)
 
@@ -145,6 +145,16 @@ def criar_paciente():
     if status not in STATUS_PACIENTE:
         return jsonify(erro=f'Status inválido: {status}'), 400
 
+    # Vínculo opcional com a ronda em que o caso foi encontrado: precisa ser
+    # uma ronda aberta da mesma EDOT.
+    ronda_id = data.get('ronda_id')
+    if ronda_id is not None:
+        ronda = db.session.get(Ronda, ronda_id) if isinstance(ronda_id, int) and not isinstance(ronda_id, bool) else None
+        if not ronda or ronda.edot_id != edot_id:
+            return jsonify(erro='Ronda inválida para esta EDOT'), 400
+        if ronda.data_fim:
+            return jsonify(erro='Ronda já encerrada'), 409
+
     paciente = Paciente(
         nome=nome,
         prontuario=prontuario,
@@ -155,6 +165,7 @@ def criar_paciente():
         data_nascimento=_parse_date(data.get('data_nascimento')),
         data_internacao=_parse_datetime(data.get('data_internacao')),
         observacoes=data.get('observacoes'),
+        ronda_id=ronda_id,
         created_by=claims['user_id'],
     )
     db.session.add(paciente)
