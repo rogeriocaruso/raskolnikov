@@ -21,6 +21,11 @@ import uuid
 import pytest
 import requests
 
+# Sem QA_BASE_URL definida, nada em qa/ é coletado: assim `pytest` na raiz
+# (CI) continua rodando só tests/. Para rodar: QA_BASE_URL=... pytest qa
+if not os.environ.get('QA_BASE_URL'):
+    collect_ignore_glob = ['*.py']
+
 BASE_URL = os.environ.get('QA_BASE_URL', 'http://127.0.0.1:8099').rstrip('/')
 ADMIN_USER = os.environ.get('QA_ADMIN_USER', 'admin@cet.gov.br')
 ADMIN_PASS = os.environ.get('QA_ADMIN_PASS', 'senha123')
@@ -74,6 +79,12 @@ def login(email, senha):
     assert r.status_code == 200, f'login {email} falhou: {r.status_code} {r.text[:200]}'
     d = r.json()
     return Api(d['access_token'], d['usuario'], senha)
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        'markers', 'publico: só requisições sem autenticação válida, sem login, sem '
+        'escrita — seguro para rodar contra o staging real (pytest qa -m publico)')
 
 
 def uid():
