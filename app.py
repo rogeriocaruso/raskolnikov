@@ -102,6 +102,30 @@ def _migrar_constraint_paciente(db, inspector):
         print(f'[migração] constraint paciente erro (ignorado): {e}')
 
 
+# Valores de fallback definidos em config.py. Servem só para desenvolvimento:
+# quem conhece o código-fonte consegue assinar um JWT válido com eles.
+_SEGREDOS_PADRAO = {
+    'SECRET_KEY': 'dev-secret-change-me',
+    'JWT_SECRET_KEY': 'jwt-secret-change-me',
+}
+
+
+def _exigir_segredos(app):
+    """Em produção, recusa subir com SECRET_KEY/JWT_SECRET_KEY ausentes ou com
+    os valores padrão do código. Falhar no boot é preferível a rodar com uma
+    chave pública, que permitiria forjar tokens de qualquer perfil (cet_admin)."""
+    invalidos = [
+        nome for nome, padrao in _SEGREDOS_PADRAO.items()
+        if not app.config.get(nome) or app.config.get(nome) == padrao
+    ]
+    if invalidos:
+        raise RuntimeError(
+            'Configuração insegura: defina ' + ', '.join(invalidos)
+            + ' nas variáveis de ambiente (valores longos e aleatórios). '
+            'Ex.: python -c "import secrets; print(secrets.token_urlsafe(48))"'
+        )
+
+
 def _usuario_cet_admin_logado():
     """Valida o JWT da requisição e confirma no banco que o usuário existe,
     está ativo e é cet_admin. Retorna (usuario, None) ou (None, resposta_erro).
@@ -136,6 +160,8 @@ def create_app(env=None):
     app = Flask(__name__)
     env = env or os.environ.get('FLASK_ENV', 'default')
     app.config.from_object(config_map[env])
+    if env == 'production':
+        _exigir_segredos(app)
 
     db.init_app(app)
     JWTManager(app)
