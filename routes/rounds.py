@@ -195,6 +195,8 @@ def corrigir_ronda(ronda_id):
     for campo in ('potenciais_novos', 'potenciais_acompanhamento'):
         if campo in data and _inteiro_nao_negativo(data[campo]) is None:
             return jsonify(erro=f'{campo} deve ser um inteiro >= 0'), 400
+    if 'turno' in data and data['turno'] not in TURNOS:
+        return jsonify(erro=f'Turno inválido. Opções: {", ".join(TURNOS)}'), 400
 
     campos_editaveis = ('leitos_visitados', 'potenciais_encontrados', 'observacoes', 'turno',
                         'potenciais_novos', 'potenciais_acompanhamento')
