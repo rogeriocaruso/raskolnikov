@@ -151,6 +151,35 @@ def _usuario_cet_admin_logado():
     return usuario, None
 
 
+def _registrar_revalidacao_token(jwt):
+    """A cada requisição autenticada, confere o token contra o banco.
+
+    As rotas autorizam pelos claims do JWT (perfil, edot_id, opo_id), que valem
+    por 8h. Sem esta checagem, um usuário desativado, rebaixado ou movido de EDOT
+    continuaria agindo com os poderes antigos até o token expirar. Custa uma
+    consulta por chave primária por requisição.
+    """
+    from models import Usuario
+
+    @jwt.token_in_blocklist_loader
+    def _token_invalidado(_header, payload):
+        try:
+            usuario = db.session.get(Usuario, int(payload.get('sub')))
+        except (TypeError, ValueError):
+            return True
+        if not usuario or not usuario.ativo:
+            return True
+        return (
+            payload.get('perfil') != usuario.perfil
+            or payload.get('edot_id') != usuario.edot_id
+            or payload.get('opo_id') != usuario.opo_id
+        )
+
+    @jwt.revoked_token_loader
+    def _token_revogado(_header, _payload):
+        return jsonify(erro='Sessão expirada: faça login novamente'), 401
+
+
 def exige_cet_admin(fn):
     """Protege um endpoint operacional: exige login com perfil cet_admin."""
     @wraps(fn)
@@ -170,7 +199,8 @@ def create_app(env=None):
         _exigir_segredos(app)
 
     db.init_app(app)
-    JWTManager(app)
+    jwt = JWTManager(app)
+    _registrar_revalidacao_token(jwt)
     Migrate(app, db)
     CORS(app)
 
@@ -218,7 +248,7 @@ def create_app(env=None):
             total_usuarios = Usuario.query.count()
             db_url = app.config.get('SQLALCHEMY_DATABASE_URI', '')
             tipo_banco = 'postgresql' if 'postgresql' in db_url else 'sqlite'
-            admin_existe = Usuario.query.filter_by(email='admin@cet.gov.br').first() is not None
+            admin_existe = Usuario.query.filter_by(perfil='cet_admin', ativo=True).first() is not None
             return jsonify(
                 banco=tipo_banco,
                 flask_env=os.environ.get('FLASK_ENV', 'nao definido'),
@@ -230,27 +260,56 @@ def create_app(env=None):
 
     @app.route('/criar-admin', methods=['GET', 'POST'])
     def criar_admin():
-        # Bootstrap: sem nenhum cet_admin ativo no banco não há como fazer login,
-        # então a criação inicial fica liberada. Existindo um, exige login cet_admin.
-        try:
-            from models import Usuario
-            if Usuario.query.filter_by(perfil='cet_admin', ativo=True).first():
-                _, erro = _usuario_cet_admin_logado()
-                if erro:
-                    return erro
-            if Usuario.query.filter_by(email='admin@cet.gov.br').first():
-                return jsonify(mensagem='Admin já existe'), 200
-            admin = Usuario(
-                nome='Administrador CET',
-                email='admin@cet.gov.br',
-                perfil='cet_admin',
-            )
-            admin.set_senha('senha123')
+        """Cria o PRIMEIRO cet_admin de um banco novo (bootstrap).
+
+        Só funciona enquanto não existe nenhum cet_admin ativo. Exige POST com
+        {"email", "senha", "nome"?}: não há mais senha padrão no código.
+        Depois do bootstrap, novos usuários são criados em /admin/usuarios.
+        """
+        from models import Usuario
+        if Usuario.query.filter_by(perfil='cet_admin', ativo=True).first():
+            _, erro = _usuario_cet_admin_logado()
+            if erro:
+                return erro
+            return jsonify(erro='Já existe cet_admin ativo. Crie usuários pela '
+                                'tela de Administração (/admin/usuarios).'), 409
+
+        if request.method == 'GET':
+            return jsonify(
+                mensagem='Nenhum cet_admin ativo. Envie POST com JSON '
+                         '{"email": "...", "senha": "...", "nome": "..."} '
+                         '(senha com 10+ caracteres) para criar o primeiro admin.'
+            ), 200
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(erro='Envie um JSON com email e senha'), 400
+        email = data.get('email')
+        senha = data.get('senha')
+        nome = data.get('nome') or 'Administrador CET'
+        if not isinstance(email, str) or '@' not in email.strip():
+            return jsonify(erro='email inválido'), 400
+        if not isinstance(senha, str) or len(senha) < 10:
+            return jsonify(erro='senha deve ter no mínimo 10 caracteres'), 400
+        if not isinstance(nome, str):
+            return jsonify(erro='nome inválido'), 400
+        email = email.strip().lower()
+
+        existente = Usuario.query.filter_by(email=email).first()
+        if existente:
+            # E-mail já existe (ex.: admin antigo desativado): reativa e
+            # promove com a senha nova, em vez de criar duplicado.
+            existente.perfil = 'cet_admin'
+            existente.ativo = True
+            existente.set_senha(senha)
+            admin = existente
+        else:
+            admin = Usuario(nome=nome.strip() or 'Administrador CET',
+                            email=email, perfil='cet_admin')
+            admin.set_senha(senha)
             db.session.add(admin)
-            db.session.commit()
-            return jsonify(mensagem='Admin criado com sucesso!'), 201
-        except Exception as e:
-            return jsonify(erro=str(e)), 500
+        db.session.commit()
+        return jsonify(mensagem='Admin criado com sucesso', email=admin.email), 201
 
     # ── Frontend estático ──────────────────────────────────────────────────
     def _sem_cache(resp):

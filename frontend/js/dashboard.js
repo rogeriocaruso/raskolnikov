@@ -88,7 +88,7 @@ async function carregarPacientes() {
         <td>${badgeStatus(p.status)}</td>
         <td>${esc(p.edot_sigla || p.edot_nome || '—')}</td>
         <td>${dataFmt(p.data_internacao)}</td>
-        <td><a href="/paciente?id=${p.id}" class="btn btn-secundario btn-sm">Ver</a></td>
+        <td><a href="/paciente?id=${Number(p.id)}" class="btn btn-secundario btn-sm">Ver</a></td>
       </tr>`).join('');
   } catch(e) {
     loading.textContent = 'Erro ao carregar pacientes.';
@@ -110,10 +110,10 @@ async function carregarRondas() {
     tbody.innerHTML = itens.map(r => `
       <tr>
         <td>${esc(r.edot_nome || r.edot_sigla || '—')}</td>
-        <td>${labelTurno(r.turno)}</td>
+        <td>${escHtml(labelTurno(r.turno))}</td>
         <td>${dataHoraFmt(r.data_inicio)}</td>
-        <td>${r.leitos_visitados ?? '—'}</td>
-        <td>${r.potenciais_encontrados ?? '—'}</td>
+        <td>${escHtml(r.leitos_visitados ?? '—')}</td>
+        <td>${escHtml(r.potenciais_encontrados ?? '—')}</td>
         <td>${r.data_fim
           ? '<span class="badge badge-arquivado">Encerrada</span>'
           : '<span class="badge badge-avaliacao">Em andamento</span>'}</td>
@@ -141,17 +141,13 @@ function badgeStatus(s) {
     arquivado:          ['badge-arquivado',         'Arquivado'],
   };
   const [cls, txt] = m[s] || ['badge-arquivado', s];
-  return `<span class="badge ${cls}">${txt}</span>`;
+  return `<span class="badge ${cls}">${escHtml(txt)}</span>`;
 }
 
 function labelTurno(t) {
   return { manha:'Manhã', tarde:'Tarde', noite:'Noite', plantao:'Plantão' }[t] || t;
 }
 
-function esc(str) {
-  if (!str) return '—';
-  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
 
 // ── Filtros globais (OPO, Hospital, período) + exportação ──────────────────
 const selDias = document.getElementById('sel-dias');

@@ -52,8 +52,16 @@ Checklist de teste no staging após o deploy:
    - Variáveis: `FLASK_ENV=production`;
      `DATABASE_URL = ${{Postgres.DATABASE_URL}}` (o Postgres **do** staging);
      `JWT_SECRET_KEY` e `SECRET_KEY` próprios (diferentes de produção).
-5. Criar o admin: abrir `/criar-admin` (liberado só enquanto não existe nenhum
-   `cet_admin` no banco). **Trocar a senha padrão logo em seguida.**
+5. Criar o primeiro admin (liberado só enquanto não existe nenhum `cet_admin`
+   ativo no banco). Não há senha padrão: você escolhe. No console do navegador
+   (F12), com o site do ambiente aberto:
+   ```js
+   fetch('/criar-admin', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+     body: JSON.stringify({ email: 'voce@exemplo', senha: 'SENHA-LONGA-AQUI', nome: 'Seu Nome' }) })
+     .then(r => r.json()).then(console.log)
+   ```
+   Senha com 10+ caracteres. Faça isso logo após o deploy: até existir um admin,
+   qualquer pessoa que acerte a URL poderia criá-lo.
 6. Popular dados de teste: logar como `cet_admin` e chamar `/rodar-seed`.
 
 ## Variáveis obrigatórias em produção
@@ -80,11 +88,12 @@ O `railway.toml` define `healthcheckPath = "/health"`: um deploy que não sobe
 | `/rodar-migracao` | `cet_admin` — aplica colunas novas e retorna o estado (idempotente) |
 | `/rodar-seed`     | `cet_admin` — popula dados de exemplo                         |
 | `/debug`          | `cet_admin` — tipo de banco, total de usuários                |
-| `/criar-admin`    | Livre só se **não existe** `cet_admin` ativo (bootstrap); senão `cet_admin` |
+| `/criar-admin`    | Só cria o **primeiro** `cet_admin` (POST com email/senha). Existindo um: sem login 401, outro perfil 403, admin 409 |
 
-Sem token → `401`; logado sem perfil `cet_admin` (ou usuário desativado) → `403`.
-O perfil é conferido **no banco** a cada chamada, então desativar ou rebaixar um
-admin corta o acesso na hora, mesmo com token ainda válido.
+Sem token → `401`; logado sem perfil `cet_admin` → `403`.
+Em **todas** as rotas autenticadas o token é conferido no banco a cada chamada:
+usuário desativado, ou com perfil/EDOT/OPO alterados, recebe `401` e precisa
+logar de novo, mesmo com o token ainda dentro das 8h.
 
 ### Como chamar
 Abrir a URL direto no navegador **não funciona** (o navegador não envia o token).
@@ -98,8 +107,9 @@ fetch('/rodar-migracao', { headers: { Authorization: 'Bearer ' + localStorage.ge
 Troque `/rodar-migracao` pelo endpoint desejado. Via terminal: obter o token em
 `POST /auth/login` e enviar `Authorization: Bearer <token>`.
 
-⚠️ `/criar-admin` cria `admin@cet.gov.br` com a senha padrão do código. Se um
-admin foi criado assim em algum ambiente, troque a senha.
+⚠️ Versões antigas do `/criar-admin` e do seed criavam `admin@cet.gov.br` com a
+senha fixa `senha123` (pública no código). Em qualquer ambiente onde esse usuário
+exista, troque a senha ou desative-o.
 
 ## Melhoria futura (fora do escopo atual)
 Substituir a migração caseira (`_migrar_colunas` em `app.py`) por **migrações

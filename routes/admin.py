@@ -18,6 +18,34 @@ def _require_coord_or_above(claims):
     return claims.get('perfil') in ('cet_admin', 'edot_coord', 'opo')
 
 
+PERFIS_EDOT = ('edot_coord', 'edot_membro')
+
+
+def _erro_escopo_usuario(claims, usuario):
+    """Quem pode alterar/desativar `usuario`. Retorna None se pode, ou a resposta 403.
+
+    - cet_admin: qualquer usuário.
+    - opo: só coordenadores/membros de EDOTs da própria OPO.
+    - edot_coord: só coordenadores/membros da própria EDOT.
+    Nenhum perfil abaixo de cet_admin mexe em cet_admin ou opo.
+    """
+    perfil = claims.get('perfil')
+    if perfil == 'cet_admin':
+        return None
+    if usuario.perfil not in PERFIS_EDOT:
+        return jsonify(erro='Sem permissão para alterar este usuário'), 403
+    if perfil == 'opo':
+        edot = db.session.get(EDOT, usuario.edot_id) if usuario.edot_id else None
+        if not edot or edot.opo_id != claims.get('opo_id'):
+            return jsonify(erro='Usuário não pertence a uma EDOT da sua OPO'), 403
+        return None
+    if perfil == 'edot_coord':
+        if not usuario.edot_id or usuario.edot_id != claims.get('edot_id'):
+            return jsonify(erro='Usuário não pertence à sua EDOT'), 403
+        return None
+    return jsonify(erro='Sem permissão'), 403
+
+
 # ── Usuários ──────────────────────────────────────────────────────────────────
 
 @admin_bp.route('/usuarios', methods=['GET'])
@@ -64,6 +92,8 @@ def criar_usuario():
         if data['perfil'] not in ('edot_membro', 'edot_coord'):
             return jsonify(erro='Você só pode criar membros ou coordenadores'), 403
         data['edot_id'] = claims.get('edot_id')
+        edot = db.session.get(EDOT, data['edot_id']) if data['edot_id'] else None
+        data['opo_id'] = edot.opo_id if edot else None
 
     # opo só pode criar edot_coord/edot_membro de EDOTs da sua OPO
     if perfil == 'opo':
@@ -72,6 +102,7 @@ def criar_usuario():
         edot = EDOT.query.get(data.get('edot_id'))
         if not edot or edot.opo_id != claims.get('opo_id'):
             return jsonify(erro='EDOT não pertence à sua OPO'), 403
+        data['opo_id'] = edot.opo_id
 
     usuario = Usuario(
         nome=data['nome'],
@@ -95,18 +126,17 @@ def atualizar_usuario(usuario_id):
         return jsonify(erro='Sem permissão'), 403
 
     usuario = Usuario.query.get_or_404(usuario_id)
-
-    # opo só pode editar usuários de EDOTs da sua OPO
-    if perfil == 'opo':
-        edot = EDOT.query.get(usuario.edot_id)
-        if not edot or edot.opo_id != claims.get('opo_id'):
-            return jsonify(erro='Usuário não pertence a uma EDOT da sua OPO'), 403
+    erro = _erro_escopo_usuario(claims, usuario)
+    if erro:
+        return erro
 
     data = request.get_json(silent=True) or {}
 
     if 'nome' in data:
         usuario.nome = data['nome']
     if 'ativo' in data:
+        if not data['ativo'] and usuario.id == claims.get('user_id'):
+            return jsonify(erro='Você não pode desativar a si mesmo'), 400
         usuario.ativo = bool(data['ativo'])
     if 'senha' in data and data['senha']:
         usuario.set_senha(data['senha'])
@@ -132,11 +162,11 @@ def desativar_usuario(usuario_id):
         return jsonify(erro='Sem permissão'), 403
 
     usuario = Usuario.query.get_or_404(usuario_id)
-
-    if perfil == 'opo':
-        edot = EDOT.query.get(usuario.edot_id)
-        if not edot or edot.opo_id != claims.get('opo_id'):
-            return jsonify(erro='Usuário não pertence a uma EDOT da sua OPO'), 403
+    erro = _erro_escopo_usuario(claims, usuario)
+    if erro:
+        return erro
+    if usuario.id == claims.get('user_id'):
+        return jsonify(erro='Você não pode desativar a si mesmo'), 400
 
     usuario.ativo = False
     db.session.commit()

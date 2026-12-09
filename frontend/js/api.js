@@ -344,3 +344,24 @@ function dataFmt(iso) {
     montar();
   }
 })();
+
+// ── Escape de HTML ──────────────────────────────────────────────────────────
+// Use em TODO dado vindo da API que entra em innerHTML ou em atributo HTML.
+// Escapa também aspas, para que o valor seja seguro dentro de atributos.
+// Atenção: entidades são decodificadas antes de o JS de um onclick="..." rodar,
+// então dado do usuário nunca deve ir para dentro de onclick: use data-* + listener.
+function escHtml(v) {
+  if (v === null || v === undefined) return '';
+  return String(v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Igual a escHtml, mas mostra '—' para valor vazio (texto de tabela).
+function esc(str) {
+  if (!str) return '—';
+  return escHtml(str);
+}

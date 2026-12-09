@@ -78,7 +78,7 @@ async function carregarPacientes() {
         <td>${esc(p.setor_nome || '—')}</td>
         <td>${dataFmt(p.data_internacao)}</td>
         <td>
-          <button class="btn btn-secundario btn-sm" onclick="abrirPaciente(${p.id})">
+          <button class="btn btn-secundario btn-sm" onclick="abrirPaciente(${Number(p.id)})">
             ${podeEditar ? 'Editar' : 'Ver'}
           </button>
         </td>
@@ -313,15 +313,11 @@ function badgeStatus(s) {
     arquivado:          ['badge-arquivado',         'Arquivado'],
   };
   const [cls, txt] = m[s] || ['badge-arquivado', s];
-  return `<span class="badge ${cls}">${txt}</span>`;
+  return `<span class="badge ${cls}">${escHtml(txt)}</span>`;
 }
 
 // dataFmt e dataHoraFmt definidas globalmente em api.js (fuso América/São_Paulo)
 
-function esc(str) {
-  if (!str) return '—';
-  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
 
 // ── Filtros (OPO, Hospital, período) + exportação ──────────────────────────
 const _barraPacientes = document.getElementById('barra-filtros-pacientes');
