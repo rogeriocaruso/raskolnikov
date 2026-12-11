@@ -555,7 +555,7 @@ document.getElementById('form-paciente-ronda').addEventListener('submit', async 
     edot_id:         rondaAtual?.edot_id || usuario?.edot_id,
     // Vincula o caso à ronda aberta, para a contagem de "novos" no encerramento
     ronda_id:        rondaAtual && !rondaAtual.data_fim ? rondaAtual.id : null,
-    status:          document.getElementById('rp-status').value || 'potencial_doador',
+    status:          document.getElementById('rp-status').value || 'sedacao_continua',
     data_nascimento: document.getElementById('rp-nascimento').value || null,
     data_internacao: document.getElementById('rp-internacao').value || null,
     setor_id:        document.getElementById('rp-setor').value ? +document.getElementById('rp-setor').value : null,
