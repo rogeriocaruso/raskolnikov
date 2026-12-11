@@ -41,9 +41,12 @@ async function login(email, senha) {
 // usuário do token deixou abertas (execuções anteriores) antes de abrir outra.
 async function fecharRondasAbertas(token) {
   const uidToken = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).user_id;
-  const d = (await api('GET', '/rounds/?per_page=100', null, token)).d;
-  for (const r of d.rondas || []) {
-    if (r.usuario_id === uidToken && !r.data_fim) await api('POST', `/rounds/${r.id}/encerrar`, {}, token);
+  for (let pagina = 1; pagina <= 10; pagina++) {
+    const d = (await api('GET', `/rounds/?per_page=100&page=${pagina}`, null, token)).d;
+    for (const r of d.rondas || []) {
+      if (r.usuario_id === uidToken && !r.data_fim) await api('POST', `/rounds/${r.id}/encerrar`, {}, token);
+    }
+    if (pagina >= (d.pages || 0)) break;
   }
 }
 

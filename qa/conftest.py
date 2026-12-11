@@ -226,7 +226,7 @@ def fechar_rondas_abertas(cli):
     são compartilhados entre testes."""
     if not cli.id:
         return
-    for pagina in range(1, 6):
+    for pagina in range(1, 11):
         d = cli.get(f'/rounds/?per_page=100&page={pagina}').json()
         for r in d.get('rondas', []):
             if r['usuario_id'] == cli.id and not r['data_fim']:
