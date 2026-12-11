@@ -202,7 +202,8 @@ def create_app(env=None):
     jwt = JWTManager(app)
     _registrar_revalidacao_token(jwt)
     Migrate(app, db)
-    CORS(app)
+    _configurar_cors(app)
+    _registrar_cabecalhos_seguranca(app)
 
     # Cria tabelas que ainda não existem e adiciona colunas novas.
     # Try/except SEPARADOS: se create_all falhar, a migração de colunas ainda roda.
@@ -377,3 +378,35 @@ def create_app(env=None):
             return jsonify(erro=str(e)), 500
 
     return app
+
+
+def _configurar_cors(app):
+    """CORS só para origens listadas em CORS_ORIGINS (separadas por vírgula).
+
+    O frontend é servido pela mesma origem da API e não precisa de CORS. Antes,
+    `CORS(app)` liberava qualquer origem (bug M10 da QA).
+    """
+    origens = [o.strip() for o in os.environ.get('CORS_ORIGINS', '').split(',') if o.strip()]
+    if origens:
+        CORS(app, origins=origens)
+
+
+def _registrar_cabecalhos_seguranca(app):
+    """Cabeçalhos de segurança em todas as respostas (bug B9 da QA).
+
+    Sem CSP completa: o frontend ainda usa handlers inline, então só
+    `frame-ancestors` (anti-clickjacking) entra na política por enquanto.
+    """
+    @app.after_request
+    def _cabecalhos(resp):
+        h = resp.headers
+        h.setdefault('X-Content-Type-Options', 'nosniff')
+        h.setdefault('X-Frame-Options', 'DENY')
+        h.setdefault('Content-Security-Policy', "frame-ancestors 'none'")
+        h.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+        # Atrás do proxy do Railway o TLS termina antes do gunicorn: o esquema
+        # original vem em X-Forwarded-Proto.
+        https = request.is_secure or request.headers.get('X-Forwarded-Proto', '').split(',')[0].strip() == 'https'
+        if https:
+            h.setdefault('Strict-Transport-Security', 'max-age=31536000')
+        return resp
