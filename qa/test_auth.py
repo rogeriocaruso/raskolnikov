@@ -123,7 +123,8 @@ def test_token_reflete_troca_de_edot(mundo, fresh_user):
     assert mundo.admin.put(f'/admin/usuarios/{u.id}',
                            json={'edot_id': mundo.edot_b1['id']}).status_code == 200
     r = u.get(f'/patients/{p["id"]}')
-    assert r.status_code == 403, 'token antigo ainda acessa paciente da EDOT anterior'
+    # 401 = sessão invalidada pela revalidação do token no banco (PR de segurança)
+    assert r.status_code in (401, 403), 'token antigo ainda acessa paciente da EDOT anterior'
 
 
 def test_alterar_senha_fluxo(fresh_user):

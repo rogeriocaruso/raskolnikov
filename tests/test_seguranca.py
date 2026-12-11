@@ -129,6 +129,7 @@ def test_rebaixamento_invalida_token_antigo(app, client, login, mundo):
 def test_corrigir_ronda_rejeita_turno_invalido(client, login, mundo):
     hm = login('membro1@t')
     rid = client.post('/rounds/', headers=hm, json={'turno': 'manha'}).get_json()['ronda']['id']
+    assert client.post(f'/rounds/{rid}/encerrar', headers=hm, json={}).status_code == 200
     ha = login('admin@t')
     r = client.put(f'/rounds/{rid}', headers=ha, json={'turno': '<style onload=alert(1)>'})
     assert r.status_code == 400

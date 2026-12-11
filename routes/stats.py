@@ -43,7 +43,7 @@ def dashboard_stats():
 
     # Período: data_inicio/data_fim explícitos ou `dias` (compat). Aplicado a tudo.
     desde, ate, _rot = resolver_periodo(request.args)
-    dias = request.args.get('dias', 30, type=int)
+    dias = min(max(request.args.get('dias', 30, type=int) or 30, 1), 36500)
 
     # ── Captação de órgãos ──────────────────────────────────────────────────────
     qp = Paciente.query.filter(Paciente.edot_id.in_(edot_ids))

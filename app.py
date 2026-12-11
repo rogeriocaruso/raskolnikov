@@ -191,6 +191,38 @@ def exige_cet_admin(fn):
     return wrapper
 
 
+def _registrar_tratamento_de_erros(app):
+    """Entrada inválida vira 4xx com {"erro": ...}, nunca 500.
+
+    ErroValidacao vem dos helpers de routes/validacao.py. DataError/IntegrityError
+    são a rede de segurança para o que escapar da validação explícita: no Postgres
+    eles só acontecem por valor recusado pelo banco (tamanho, tipo, chave
+    estrangeira inexistente, duplicidade). A sessão é revertida antes de responder.
+    """
+    from sqlalchemy.exc import DataError, IntegrityError
+    from routes.validacao import ErroValidacao
+
+    @app.errorhandler(ErroValidacao)
+    def _erro_validacao(e):
+        db.session.rollback()
+        return jsonify(erro=e.mensagem), e.status
+
+    @app.errorhandler(DataError)
+    def _erro_dado(e):
+        db.session.rollback()
+        app.logger.warning('DataError tratado como 400: %s', e.orig)
+        return jsonify(erro='Valor inválido para algum campo (tipo ou tamanho)'), 400
+
+    @app.errorhandler(IntegrityError)
+    def _erro_integridade(e):
+        db.session.rollback()
+        nome = type(getattr(e, 'orig', None)).__name__
+        app.logger.warning('IntegrityError tratado como 4xx: %s', e.orig)
+        if 'Unique' in nome or 'UNIQUE' in str(e.orig):
+            return jsonify(erro='Registro duplicado'), 409
+        return jsonify(erro='Referência inválida ou campo obrigatório ausente'), 400
+
+
 def create_app(env=None):
     app = Flask(__name__)
     env = env or os.environ.get('FLASK_ENV', 'default')
@@ -201,6 +233,7 @@ def create_app(env=None):
     db.init_app(app)
     jwt = JWTManager(app)
     _registrar_revalidacao_token(jwt)
+    _registrar_tratamento_de_erros(app)
     Migrate(app, db)
     CORS(app)
 
