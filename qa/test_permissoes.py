@@ -109,8 +109,11 @@ def test_iniciar_ronda_por_perfil(mundo, perfil, esperado):
 
 @pytest.mark.parametrize('perfil,esperado', [('admin', 200), ('opo_user_a', 200),
                                              ('coord_a1', 403), ('membro_a1', 403)])
-def test_corrigir_ronda_por_perfil(mundo, dados_a1, perfil, esperado):
-    r = cli(mundo, perfil).put(f'/rounds/{dados_a1["ronda"]["id"]}', json={'observacoes': 'c'})
+def test_corrigir_ronda_por_perfil(mundo, perfil, esperado):
+    # Correção vale só para ronda encerrada (ver test_corrigir_ronda_aberta_bloqueado)
+    ronda = nova_ronda(mundo.coord_a1, mundo.edot_a1['id'])
+    assert mundo.coord_a1.post(f'/rounds/{ronda["id"]}/encerrar', json={}).status_code == 200
+    r = cli(mundo, perfil).put(f'/rounds/{ronda["id"]}', json={'observacoes': 'c'})
     assert r.status_code == esperado
 
 

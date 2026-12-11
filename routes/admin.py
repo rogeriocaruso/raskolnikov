@@ -1,7 +1,50 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt
 
 from models import db, Usuario, OPO, EDOT, Setor, PERFIS
+from routes import validacao as v
+
+SENHA_MIN = 6  # mesmo mínimo de /auth/alterar-senha e da tela
+
+
+def _senha(data, obrig=True):
+    senha = data.get('senha')
+    if senha is None or senha == '':
+        if obrig:
+            raise v.ErroValidacao('senha é obrigatória')
+        return None
+    if not isinstance(senha, str):
+        raise v.ErroValidacao('senha deve ser texto')
+    if len(senha) < SENHA_MIN:
+        raise v.ErroValidacao(f'senha deve ter no mínimo {SENHA_MIN} caracteres')
+    if len(senha) > 200:
+        raise v.ErroValidacao('senha muito longa')
+    return senha
+
+
+def _edot_existente(edot_id):
+    if edot_id is None:
+        return None
+    edot = db.session.get(EDOT, edot_id)
+    if not edot:
+        raise v.ErroValidacao('EDOT não encontrada')
+    return edot
+
+
+def _opo_existente(opo_id):
+    if opo_id is None:
+        return None
+    if not db.session.get(OPO, opo_id):
+        raise v.ErroValidacao('OPO não encontrada')
+    return opo_id
+
+
+def _checar_vinculo(perfil, edot_id, opo_id):
+    """Perfil de EDOT precisa de EDOT; perfil OPO precisa de OPO."""
+    if perfil in PERFIS_EDOT and not edot_id:
+        raise v.ErroValidacao('Coordenador/membro de EDOT precisa de edot_id')
+    if perfil == 'opo' and not opo_id:
+        raise v.ErroValidacao('Usuário OPO precisa de opo_id')
 
 admin_bp = Blueprint('admin', __name__)
 
@@ -75,16 +118,22 @@ def criar_usuario():
     if perfil not in ('cet_admin', 'opo', 'edot_coord'):
         return jsonify(erro='Sem permissão'), 403
 
-    data = request.get_json(silent=True) or {}
+    data = v.corpo_json()
     required = ('nome', 'email', 'senha', 'perfil')
-    missing = [f for f in required if not data.get(f)]
+    missing = [f for f in required if data.get(f) in (None, '')]
     if missing:
         return jsonify(erro=f'Campos obrigatórios: {", ".join(missing)}'), 400
 
-    if data['perfil'] not in PERFIS:
+    if not isinstance(data['perfil'], str) or data['perfil'] not in PERFIS:
         return jsonify(erro=f'Perfil inválido. Opções: {", ".join(PERFIS)}'), 400
 
-    if Usuario.query.filter_by(email=data['email'].lower().strip()).first():
+    nome = v.texto(data, 'nome', 120, obrig=True)
+    email = v.email(data)
+    senha = _senha(data)
+    data['edot_id'] = v.inteiro(data, 'edot_id', minimo=1)
+    data['opo_id'] = v.inteiro(data, 'opo_id', minimo=1)
+
+    if Usuario.query.filter_by(email=email).first():
         return jsonify(erro='Email já cadastrado'), 409
 
     # edot_coord só pode criar membros/coordenadores da sua EDOT
@@ -104,14 +153,20 @@ def criar_usuario():
             return jsonify(erro='EDOT não pertence à sua OPO'), 403
         data['opo_id'] = edot.opo_id
 
+    edot = _edot_existente(data.get('edot_id'))
+    _opo_existente(data.get('opo_id'))
+    if edot and not data.get('opo_id'):
+        data['opo_id'] = edot.opo_id
+    _checar_vinculo(data['perfil'], data.get('edot_id'), data.get('opo_id'))
+
     usuario = Usuario(
-        nome=data['nome'],
-        email=data['email'].lower().strip(),
+        nome=nome,
+        email=email,
         perfil=data['perfil'],
         edot_id=data.get('edot_id'),
         opo_id=data.get('opo_id'),
     )
-    usuario.set_senha(data['senha'])
+    usuario.set_senha(senha)
     db.session.add(usuario)
     db.session.commit()
     return jsonify(usuario=usuario.to_dict()), 201
@@ -130,24 +185,29 @@ def atualizar_usuario(usuario_id):
     if erro:
         return erro
 
-    data = request.get_json(silent=True) or {}
+    data = v.corpo_json()
 
     if 'nome' in data:
-        usuario.nome = data['nome']
+        usuario.nome = v.texto(data, 'nome', 120, obrig=True)
     if 'ativo' in data:
-        if not data['ativo'] and usuario.id == claims.get('user_id'):
+        ativo = v.booleano(data, 'ativo', padrao=usuario.ativo)
+        if not ativo and usuario.id == claims.get('user_id'):
             return jsonify(erro='Você não pode desativar a si mesmo'), 400
-        usuario.ativo = bool(data['ativo'])
-    if 'senha' in data and data['senha']:
-        usuario.set_senha(data['senha'])
+        usuario.ativo = ativo
+    senha = _senha(data, obrig=False)
+    if senha:
+        usuario.set_senha(senha)
     if 'perfil' in data and _require_admin(claims):
-        if data['perfil'] not in PERFIS:
+        if not isinstance(data['perfil'], str) or data['perfil'] not in PERFIS:
             return jsonify(erro='Perfil inválido'), 400
         usuario.perfil = data['perfil']
     if 'edot_id' in data and _require_admin(claims):
-        usuario.edot_id = data['edot_id']
+        usuario.edot_id = v.inteiro(data, 'edot_id', minimo=1)
+        _edot_existente(usuario.edot_id)
     if 'opo_id' in data and _require_admin(claims):
-        usuario.opo_id = data['opo_id']
+        usuario.opo_id = _opo_existente(v.inteiro(data, 'opo_id', minimo=1))
+    if _require_admin(claims) and ({'perfil', 'edot_id', 'opo_id'} & data.keys()):
+        _checar_vinculo(usuario.perfil, usuario.edot_id, usuario.opo_id)
 
     db.session.commit()
     return jsonify(usuario=usuario.to_dict()), 200
@@ -200,24 +260,28 @@ def criar_edot():
     if perfil not in ('cet_admin', 'opo'):
         return jsonify(erro='Sem permissão para criar EDOTs'), 403
 
-    data = request.get_json(silent=True) or {}
+    data = v.corpo_json()
     required = ('nome', 'sigla')
-    missing = [f for f in required if not data.get(f)]
+    missing = [f for f in required if data.get(f) in (None, '')]
     if missing:
         return jsonify(erro=f'Campos obrigatórios: {", ".join(missing)}'), 400
+    nome = v.texto(data, 'nome', 120, obrig=True)
+    sigla = v.texto(data, 'sigla', 20, obrig=True).upper()
+    hospital_nome = v.texto(data, 'hospital_nome', 200) or nome
 
     # opo só pode criar EDOTs na sua própria OPO
     if perfil == 'opo':
         opo_id = claims.get('opo_id')
     else:
-        opo_id = data.get('opo_id')
+        opo_id = v.inteiro(data, 'opo_id', minimo=1)
         if not opo_id:
             return jsonify(erro='opo_id obrigatório'), 400
+        _opo_existente(opo_id)
 
     edot = EDOT(
-        nome=data['nome'],
-        sigla=data['sigla'].upper(),
-        hospital_nome=data.get('hospital_nome') or data['nome'],
+        nome=nome,
+        sigla=sigla,
+        hospital_nome=hospital_nome,
         opo_id=opo_id,
     )
     db.session.add(edot)
@@ -244,7 +308,15 @@ def listar_opos():
 @jwt_required()
 def listar_setores():
     claims = _get_claims()
-    edot_id = request.args.get('edot_id', type=int) or claims.get('edot_id')
+    perfil = claims.get('perfil')
+    edot_id = v.param_int('edot_id') or claims.get('edot_id')
+    # Só lista setores de EDOTs dentro do escopo do perfil
+    if perfil in PERFIS_EDOT and edot_id != claims.get('edot_id'):
+        return jsonify(erro='Sem acesso a esta EDOT'), 403
+    if perfil == 'opo' and edot_id:
+        edot = db.session.get(EDOT, edot_id)
+        if not edot or edot.opo_id != claims.get('opo_id'):
+            return jsonify(erro='Sem acesso a esta EDOT'), 403
     setores = Setor.query.filter_by(edot_id=edot_id, ativo=True).order_by(Setor.nome).all()
     return jsonify(setores=[s.to_dict() for s in setores]), 200
 
@@ -257,22 +329,26 @@ def criar_setor():
     if perfil not in ('cet_admin', 'opo', 'edot_coord'):
         return jsonify(erro='Sem permissão'), 403
 
-    data = request.get_json(silent=True) or {}
+    data = v.corpo_json()
     required = ('nome', 'edot_id')
-    missing = [f for f in required if not data.get(f)]
+    missing = [f for f in required if data.get(f) in (None, '')]
     if missing:
         return jsonify(erro=f'Campos obrigatórios: {", ".join(missing)}'), 400
+    nome = v.texto(data, 'nome', 100, obrig=True)
+    descricao = v.texto(data, 'descricao', 5000)
+    edot_id = v.inteiro(data, 'edot_id', obrig=True, minimo=1)
+    edot = _edot_existente(edot_id)
 
-    # opo só pode criar setores em EDOTs da sua OPO
-    if perfil == 'opo':
-        edot = EDOT.query.get(data['edot_id'])
-        if not edot or edot.opo_id != claims.get('opo_id'):
-            return jsonify(erro='EDOT não pertence à sua OPO'), 403
+    # opo só cria setores em EDOTs da sua OPO; coordenador só na própria EDOT
+    if perfil == 'opo' and edot.opo_id != claims.get('opo_id'):
+        return jsonify(erro='EDOT não pertence à sua OPO'), 403
+    if perfil == 'edot_coord' and edot_id != claims.get('edot_id'):
+        return jsonify(erro='Você só pode criar setores na sua EDOT'), 403
 
     setor = Setor(
-        nome=data['nome'],
-        descricao=data.get('descricao'),
-        edot_id=data['edot_id'],
+        nome=nome,
+        descricao=descricao,
+        edot_id=edot_id,
     )
     db.session.add(setor)
     db.session.commit()
