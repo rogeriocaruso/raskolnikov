@@ -117,15 +117,15 @@ async function buscar(pagina = 1) {
     d.entrevistas.forEach(e => {
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td>${e.edot_nome || '—'}</td>
-        <td>${e.iniciais}</td>
-        <td>${e.prontuario}</td>
-        <td>${e.idade ?? '—'}</td>
+        <td>${esc(e.edot_nome)}</td>
+        <td>${esc(e.iniciais)}</td>
+        <td>${esc(e.prontuario)}</td>
+        <td>${escHtml(e.idade ?? '—')}</td>
         <td>${fmtDt(e.data_obito)}</td>
-        <td>${e.diagnostico || '—'}</td>
+        <td>${esc(e.diagnostico)}</td>
         <td>${badgeResultado(e.resultado)}</td>
         <td>${e.arquivado ? '<span style="color:var(--texto-leve);font-size:.8rem">Arquivado</span>' : ''}</td>
-        <td><button class="btn btn-secundario btn-sm" onclick="abrirDetalhe(${e.id})">Ver</button></td>
+        <td><button class="btn btn-secundario btn-sm" onclick="abrirDetalhe(${Number(e.id)})">Ver</button></td>
       `;
       tbody.appendChild(tr);
     });
@@ -342,7 +342,7 @@ function badgeResultado(resultado) {
     return '<span class="badge badge-me-sem-doacao">NAF</span>';
   if (resultado === 'cim')
     return '<span class="badge badge-me-cim">CIM</span>';
-  return resultado;
+  return escHtml(resultado);
 }
 
 function fmtDt(iso) {

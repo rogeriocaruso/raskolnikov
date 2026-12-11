@@ -51,22 +51,22 @@ async function carregarRondas() {
       const aberta = !r.data_fim;
       let acoes = '';
       if (aberta && podeEscrever) {
-        acoes = `<button class="btn btn-sucesso btn-sm" onclick="abrirDetalhe(${r.id})">
+        acoes = `<button class="btn btn-sucesso btn-sm" onclick="abrirDetalhe(${Number(r.id)})">
                    Acompanhar →
                  </button>`;
       } else {
-        acoes = `<button class="btn btn-secundario btn-sm" onclick="abrirDetalhe(${r.id})">
+        acoes = `<button class="btn btn-secundario btn-sm" onclick="abrirDetalhe(${Number(r.id)})">
                    Ver detalhes
                  </button>`;
       }
       return `
         <tr>
           <td><strong>${esc(r.edot_nome || r.edot_sigla || '—')}</strong></td>
-          <td>${labelTurno(r.turno)}</td>
+          <td>${escHtml(labelTurno(r.turno))}</td>
           <td>${dataHoraFmt(r.data_inicio)}</td>
           <td>${dataHoraFmt(r.data_fim)}</td>
-          <td>${r.leitos_visitados ?? '—'}</td>
-          <td>${r.potenciais_encontrados ?? '—'}</td>
+          <td>${escHtml(r.leitos_visitados ?? '—')}</td>
+          <td>${escHtml(r.potenciais_encontrados ?? '—')}</td>
           <td>${aberta
             ? '<span class="badge badge-avaliacao">Em andamento</span>'
             : '<span class="badge badge-arquivado">Encerrada</span>'}</td>
@@ -96,7 +96,7 @@ async function abrirDetalhe(rondaId) {
     // Cabeçalho
     const aberta = !rondaAtual.data_fim;
     document.getElementById('detalhe-titulo').textContent =
-      `${esc(rondaAtual.edot_nome || rondaAtual.edot_sigla || 'EDOT')} — Turno ${labelTurno(rondaAtual.turno)}`;
+      `${rondaAtual.edot_nome || rondaAtual.edot_sigla || 'EDOT'} — Turno ${labelTurno(rondaAtual.turno)}`;
     document.getElementById('detalhe-subtitulo').textContent =
       `Iniciada em ${dataHoraFmt(rondaAtual.data_inicio)}` +
       (aberta ? ' · Em andamento' : ` · Encerrada em ${dataHoraFmt(rondaAtual.data_fim)}`);
@@ -248,10 +248,20 @@ function botoesAtualizacaoStatus(p) {
   if (!opcoes.length) return '<span style="font-size:.8rem;color:var(--texto-leve)">Arquivado</span>';
   return `<div style="display:flex;gap:.35rem;flex-wrap:wrap">
     ${opcoes.map(o =>
-      `<button class="btn ${o.cls} btn-sm" onclick="abrirModalStatus(${p.id},'${esc(p.nome)}','${o.status}','${o.label}')">${o.label}</button>`
+      `<button class="btn ${o.cls} btn-sm" data-acao-status data-id="${Number(p.id)}"
+         data-nome="${escHtml(p.nome)}" data-status="${escHtml(o.status)}"
+         data-label="${escHtml(o.label)}">${escHtml(o.label)}</button>`
     ).join('')}
   </div>`;
 }
+
+// Botões de mudança de status: dados em data-* (decodificados pelo navegador
+// como texto), nunca interpolados num onclick.
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-acao-status]');
+  if (!b) return;
+  abrirModalStatus(Number(b.dataset.id), b.dataset.nome, b.dataset.status, b.dataset.label);
+});
 
 function voltarLista() {
   rondaAtual = null;
@@ -298,7 +308,10 @@ function renderizarGeo(r) {
 }
 
 function geoLinha(rotulo, lat, lng, precisao) {
-  if (lat == null || lng == null) {
+  lat = lat == null ? null : Number(lat);
+  lng = lng == null ? null : Number(lng);
+  precisao = precisao == null || !Number.isFinite(Number(precisao)) ? null : Number(precisao);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
     return `<div style="display:flex;align-items:center;gap:.5rem">
       <span class="badge badge-nao-doador">${rotulo}</span>
       <span style="color:var(--texto-leve)">Localização não capturada</span>
@@ -577,7 +590,7 @@ function abrirModalStatus(pacienteId, pacienteNome, novoStatus, labelStatus) {
   const opcoes = document.getElementById('status-opcoes');
   opcoes.innerHTML = `
     <button class="btn btn-primario" id="btn-confirmar-status" style="width:100%;justify-content:center">
-      Confirmar: ${labelStatus}
+      Confirmar: ${escHtml(labelStatus)}
     </button>`;
 
   document.getElementById('btn-confirmar-status').onclick = () =>
@@ -631,7 +644,7 @@ function badgeStatus(s) {
     arquivado:           ['badge-arquivado',         'Arquivado'],
   };
   const [cls, txt] = m[s] || ['badge-arquivado', s];
-  return `<span class="badge ${cls}">${txt}</span>`;
+  return `<span class="badge ${cls}">${escHtml(txt)}</span>`;
 }
 
 function labelTurno(t) {
@@ -640,10 +653,6 @@ function labelTurno(t) {
 
 // dataFmt e dataHoraFmt definidas globalmente em api.js (fuso América/São_Paulo)
 
-function esc(str) {
-  if (!str) return '—';
-  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
 
 // ── Filtros (OPO, Hospital, período) + exportação ──────────────────────────
 let filtrosRondas = null;
