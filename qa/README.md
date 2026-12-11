@@ -15,7 +15,7 @@ comportamento esperado. Ver `qa/RELATORIO.md`.
 | Variável | Uso |
 |---|---|
 | `QA_BASE_URL` | URL do servidor (obrigatória para coletar a suíte) |
-| `QA_ADMIN_USER` / `QA_ADMIN_PASS` | um `cet_admin` (defaults `admin@cet.gov.br` / `senha123` servem só para ambiente local recém-criado) |
+| `QA_ADMIN_USER` / `QA_ADMIN_PASS` | um `cet_admin` (defaults `qa-admin@local` / `senha-local-qa-123`, criados pelo bootstrap só em ambiente local recém-criado) |
 | `QA_BOOTSTRAP=1` | **só ambiente local descartável**: chama `/criar-admin` e `/rodar-seed` se faltar admin/OPOs e habilita testes que rodam o seed / `/criar-admin` |
 | `QA_JWT_SECRET` | opcional, **só local**: `JWT_SECRET_KEY` do servidor, habilita o teste de token expirado |
 | `QA_TIMEOUT` | timeout por requisição (s), default 30 |

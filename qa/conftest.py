@@ -4,8 +4,8 @@ Fixtures da suíte de QA (black-box, via HTTP). Dependências: pytest + requests
 Variáveis de ambiente:
   QA_BASE_URL     URL do servidor. SEM ela, nada em qa/ é coletado (o `pytest`
                   da raiz/CI continua rodando só tests/).
-  QA_ADMIN_USER   email de um cet_admin (default admin@cet.gov.br — só local)
-  QA_ADMIN_PASS   senha desse cet_admin (default senha123 — só local)
+  QA_ADMIN_USER   email de um cet_admin (default qa-admin@local — só local)
+  QA_ADMIN_PASS   senha desse cet_admin (default senha-local-qa-123 — só local)
   QA_BOOTSTRAP    "1" = ambiente local descartável: chama /criar-admin e
                   /rodar-seed se faltar admin/OPOs, e habilita testes que rodam o seed.
   QA_JWT_SECRET   (opcional) JWT_SECRET_KEY do servidor local; habilita o teste
@@ -33,8 +33,8 @@ if not os.environ.get('QA_BASE_URL'):
     collect_ignore_glob = ['*.py']
 
 BASE_URL = os.environ.get('QA_BASE_URL', 'http://127.0.0.1:8099').rstrip('/')
-ADMIN_USER = os.environ.get('QA_ADMIN_USER', 'admin@cet.gov.br')
-ADMIN_PASS = os.environ.get('QA_ADMIN_PASS', 'senha123')
+ADMIN_USER = os.environ.get('QA_ADMIN_USER', 'qa-admin@local')
+ADMIN_PASS = os.environ.get('QA_ADMIN_PASS', 'senha-local-qa-123')
 BOOTSTRAP = os.environ.get('QA_BOOTSTRAP') == '1'
 JWT_SECRET = os.environ.get('QA_JWT_SECRET')
 TIMEOUT = float(os.environ.get('QA_TIMEOUT', '30'))
@@ -129,7 +129,9 @@ def anon(base_url):
 @pytest.fixture(scope='session')
 def admin(base_url):
     if BOOTSTRAP:
-        requests.post(BASE_URL + '/criar-admin', timeout=TIMEOUT)
+        # Bootstrap do primeiro admin (só funciona em banco sem cet_admin ativo).
+        requests.post(BASE_URL + '/criar-admin', timeout=TIMEOUT,
+                      json={'email': ADMIN_USER, 'senha': ADMIN_PASS})
     a = login(ADMIN_USER, ADMIN_PASS)
     if BOOTSTRAP and len(a.get('/admin/opos').json().get('opos', [])) < 2:
         a.post('/rodar-seed')

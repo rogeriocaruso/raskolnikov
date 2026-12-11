@@ -44,17 +44,17 @@ def test_criar_admin_nao_admin_403(mundo):
 
 @requer_bootstrap
 def test_criar_admin_com_admin_logado_nao_duplica(admin):
-    """Só local: se admin@cet.gov.br não existir, esta chamada o CRIARIA com senha fixa."""
-    r = admin.post('/criar-admin')
-    assert r.status_code == 200
-    assert 'já existe' in r.json()['mensagem']
+    """Com um cet_admin ativo, /criar-admin não cria nada: responde 409."""
+    r = admin.post('/criar-admin', json={'email': 'qa-dup@local', 'senha': 'senha-longa-qa'})
+    assert r.status_code == 409
 
 
 def test_token_de_admin_desativado_nao_acessa_operacionais(mundo, fresh_user):
     adm2 = fresh_user('cet_admin')
     assert adm2.get('/debug').status_code == 200
     assert mundo.admin.post(f'/admin/usuarios/{adm2.id}/desativar').status_code == 200
-    assert adm2.get('/debug').status_code == 403
+    # Token revalidado no banco: sessão de usuário desativado é recusada (401)
+    assert adm2.get('/debug').status_code in (401, 403)
 
 
 def test_credencial_padrao_admin_senha123_nao_esta_ativa(admin):
