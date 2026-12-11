@@ -1,5 +1,3 @@
-from datetime import datetime, timedelta
-
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt
 from sqlalchemy import func
@@ -43,7 +41,11 @@ def dashboard_stats():
 
     # Período: data_inicio/data_fim explícitos ou `dias` (compat). Aplicado a tudo.
     desde, ate, _rot = resolver_periodo(request.args)
-    dias = min(max(request.args.get('dias', 30, type=int) or 30, 1), 36500)
+    # Informativo: só existe quando o período veio de `dias`. Sem filtro, todos
+    # os blocos usam o período completo (antes rondas/leitos usavam 30 dias).
+    dias = request.args.get('dias', type=int)
+    dias = min(dias, 36500) if dias and dias > 0 and not (
+        request.args.get('data_inicio') or request.args.get('data_fim')) else None
 
     # ── Captação de órgãos ──────────────────────────────────────────────────────
     qp = Paciente.query.filter(Paciente.edot_id.in_(edot_ids))
@@ -75,11 +77,9 @@ def dashboard_stats():
     nao_efetivados_tecidos = total_entrevistas - autorizacoes_btoh
 
     # ── Métricas operacionais ───────────────────────────────────────────────────
-    # Se não há período explícito, usa `dias` (comportamento anterior).
-    desde_op = desde if (desde or ate) else (datetime.utcnow() - timedelta(days=dias))
     qr = Ronda.query.filter(Ronda.edot_id.in_(edot_ids))
-    if desde_op:
-        qr = qr.filter(Ronda.data_inicio >= desde_op)
+    if desde:
+        qr = qr.filter(Ronda.data_inicio >= desde)
     if ate:
         qr = qr.filter(Ronda.data_inicio <= ate)
     rondas_periodo = qr.count()
@@ -87,12 +87,16 @@ def dashboard_stats():
         qr.with_entities(func.sum(Ronda.leitos_visitados)).scalar() or 0
     )
 
-    por_status = (
+    # Situação atual dos pacientes ativos cadastrados no período.
+    qs = (
         db.session.query(Paciente.status, func.count(Paciente.id))
-        .filter(Paciente.edot_id.in_(edot_ids), Paciente.arquivado == False)
-        .group_by(Paciente.status)
-        .all()
+        .filter(Paciente.edot_id.in_(edot_ids), Paciente.arquivado == False)  # noqa: E712
     )
+    if desde:
+        qs = qs.filter(Paciente.created_at >= desde)
+    if ate:
+        qs = qs.filter(Paciente.created_at <= ate)
+    por_status = qs.group_by(Paciente.status).all()
 
     return jsonify(
         periodo_dias=dias,

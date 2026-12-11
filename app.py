@@ -60,6 +60,37 @@ def _migrar_colunas(db):
                 print(f'[migração] {tabela}.{col} falhou (ignorado): {e}')
 
     _migrar_constraint_paciente(db, inspector)
+    _migrar_unicidade_paciente(db)
+
+
+def _migrar_unicidade_paciente(db):
+    """Troca a unicidade total do paciente por um índice único parcial, só entre
+    os não arquivados (bug M8 da QA: arquivado bloqueava o recadastro).
+
+    Ordem segura, cada passo na sua transação: cria o índice novo e só então
+    remove as constraints antigas. Se o índice falhar (dados duplicados entre
+    ativos), as constraints antigas ficam e nada muda. Idempotente.
+    No SQLite a constraint antiga é parte do CREATE TABLE e não pode ser
+    removida sem recriar a tabela; bancos SQLite locais antigos seguem com a
+    regra antiga (bancos novos já nascem só com o índice parcial).
+    """
+    from sqlalchemy import text
+    try:
+        with db.engine.begin() as conn:
+            conn.execute(text(
+                'CREATE UNIQUE INDEX IF NOT EXISTS uq_paciente_ativo '
+                'ON paciente (nome, prontuario, edot_id) WHERE NOT arquivado'))
+    except Exception as e:
+        print(f'[migração] índice uq_paciente_ativo falhou (constraints antigas mantidas): {e}')
+        return
+    if db.engine.dialect.name != 'postgresql':
+        return
+    for nome in ('uq_nome_prontuario_edot', 'uq_prontuario_edot'):
+        try:
+            with db.engine.begin() as conn:
+                conn.execute(text(f'ALTER TABLE paciente DROP CONSTRAINT IF EXISTS {nome}'))
+        except Exception as e:
+            print(f'[migração] remoção de {nome} falhou (ignorado): {e}')
 
 
 def _migrar_constraint_paciente(db, inspector):

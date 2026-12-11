@@ -220,7 +220,34 @@ def novo_paciente(cli, edot_id, status='sedacao_continua', esperado=201, **extra
     return r.json().get('paciente') if r.status_code == 201 else r
 
 
+def fechar_rondas_abertas(cli):
+    """Encerra as rondas abertas do próprio usuário. O servidor permite uma
+    ronda aberta por usuário e EDOT (409 na segunda), e os usuários de `mundo`
+    são compartilhados entre testes."""
+    if not cli.id:
+        return
+    for pagina in range(1, 11):
+        d = cli.get(f'/rounds/?per_page=100&page={pagina}').json()
+        for r in d.get('rondas', []):
+            if r['usuario_id'] == cli.id and not r['data_fim']:
+                cli.post(f'/rounds/{r["id"]}/encerrar', json={})
+        if pagina >= d.get('pages', 0):
+            break
+
+
+@pytest.fixture(autouse=True)
+def _sem_rondas_abertas(request):
+    """Antes de cada teste que usa `mundo`, encerra rondas abertas deixadas por
+    testes anteriores pelos usuários compartilhados."""
+    if 'mundo' in request.fixturenames:
+        m = request.getfixturevalue('mundo')
+        for chave in ('admin', 'coord_a1', 'membro_a1', 'coord_a2', 'coord_b1', 'membro_b1'):
+            fechar_rondas_abertas(getattr(m, chave))
+    yield
+
+
 def nova_ronda(cli, edot_id=None, **extra):
+    fechar_rondas_abertas(cli)
     corpo = dict(turno='plantao', observacoes='QA-ronda')
     if edot_id is not None:
         corpo['edot_id'] = edot_id
