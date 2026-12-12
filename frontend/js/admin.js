@@ -80,12 +80,12 @@ async function carregarUsuarios() {
       <tr>
         <td>${esc(u.nome)}</td>
         <td>${esc(u.email)}</td>
-        <td>${labelPerfil(u.perfil)}</td>
+        <td>${escHtml(labelPerfil(u.perfil))}</td>
         <td>${esc(u.edot_nome || u.opo_nome || (u.edot_id ? `EDOT #${u.edot_id}` : '—'))}</td>
         <td>${u.ativo
           ? '<span class="badge badge-confirmado">Ativo</span>'
           : '<span class="badge badge-arquivado">Inativo</span>'}</td>
-        <td><button class="btn btn-secundario btn-sm" onclick="editarUsuario(${u.id})">Editar</button></td>
+        <td><button class="btn btn-secundario btn-sm" onclick="editarUsuario(${Number(u.id)})">Editar</button></td>
       </tr>`).join('');
   } catch(e) {
     loading.textContent = 'Erro ao carregar usuários.';
@@ -258,7 +258,7 @@ document.getElementById('btn-novo-edot').addEventListener('click', async () => {
   const grupoOpoEdot = document.getElementById('grupo-opo-edot');
   if (ehOpo) {
     // pré-seleciona e bloqueia a OPO do auditor
-    selOpo.innerHTML = `<option value="${usuario.opo_id}">${_opos.find(o => o.id === usuario.opo_id)?.nome || 'Minha OPO'}</option>`;
+    selOpo.innerHTML = `<option value="${escHtml(usuario.opo_id)}">${escHtml(_opos.find(o => o.id === usuario.opo_id)?.nome || 'Minha OPO')}</option>`;
     selOpo.disabled = true;
     if (grupoOpoEdot) grupoOpoEdot.style.display = 'none';
   } else {
@@ -408,10 +408,6 @@ function preencherSelectOpo(sel, valorAtual) {
   });
 }
 
-function esc(str) {
-  if (!str) return '—';
-  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
 
 // ── Init ────────────────────────────────────────────────────────────────────
 carregarUsuarios();

@@ -60,6 +60,37 @@ def _migrar_colunas(db):
                 print(f'[migração] {tabela}.{col} falhou (ignorado): {e}')
 
     _migrar_constraint_paciente(db, inspector)
+    _migrar_unicidade_paciente(db)
+
+
+def _migrar_unicidade_paciente(db):
+    """Troca a unicidade total do paciente por um índice único parcial, só entre
+    os não arquivados (bug M8 da QA: arquivado bloqueava o recadastro).
+
+    Ordem segura, cada passo na sua transação: cria o índice novo e só então
+    remove as constraints antigas. Se o índice falhar (dados duplicados entre
+    ativos), as constraints antigas ficam e nada muda. Idempotente.
+    No SQLite a constraint antiga é parte do CREATE TABLE e não pode ser
+    removida sem recriar a tabela; bancos SQLite locais antigos seguem com a
+    regra antiga (bancos novos já nascem só com o índice parcial).
+    """
+    from sqlalchemy import text
+    try:
+        with db.engine.begin() as conn:
+            conn.execute(text(
+                'CREATE UNIQUE INDEX IF NOT EXISTS uq_paciente_ativo '
+                'ON paciente (nome, prontuario, edot_id) WHERE NOT arquivado'))
+    except Exception as e:
+        print(f'[migração] índice uq_paciente_ativo falhou (constraints antigas mantidas): {e}')
+        return
+    if db.engine.dialect.name != 'postgresql':
+        return
+    for nome in ('uq_nome_prontuario_edot', 'uq_prontuario_edot'):
+        try:
+            with db.engine.begin() as conn:
+                conn.execute(text(f'ALTER TABLE paciente DROP CONSTRAINT IF EXISTS {nome}'))
+        except Exception as e:
+            print(f'[migração] remoção de {nome} falhou (ignorado): {e}')
 
 
 def _migrar_constraint_paciente(db, inspector):
@@ -151,6 +182,35 @@ def _usuario_cet_admin_logado():
     return usuario, None
 
 
+def _registrar_revalidacao_token(jwt):
+    """A cada requisição autenticada, confere o token contra o banco.
+
+    As rotas autorizam pelos claims do JWT (perfil, edot_id, opo_id), que valem
+    por 8h. Sem esta checagem, um usuário desativado, rebaixado ou movido de EDOT
+    continuaria agindo com os poderes antigos até o token expirar. Custa uma
+    consulta por chave primária por requisição.
+    """
+    from models import Usuario
+
+    @jwt.token_in_blocklist_loader
+    def _token_invalidado(_header, payload):
+        try:
+            usuario = db.session.get(Usuario, int(payload.get('sub')))
+        except (TypeError, ValueError):
+            return True
+        if not usuario or not usuario.ativo:
+            return True
+        return (
+            payload.get('perfil') != usuario.perfil
+            or payload.get('edot_id') != usuario.edot_id
+            or payload.get('opo_id') != usuario.opo_id
+        )
+
+    @jwt.revoked_token_loader
+    def _token_revogado(_header, _payload):
+        return jsonify(erro='Sessão expirada: faça login novamente'), 401
+
+
 def exige_cet_admin(fn):
     """Protege um endpoint operacional: exige login com perfil cet_admin."""
     @wraps(fn)
@@ -162,6 +222,38 @@ def exige_cet_admin(fn):
     return wrapper
 
 
+def _registrar_tratamento_de_erros(app):
+    """Entrada inválida vira 4xx com {"erro": ...}, nunca 500.
+
+    ErroValidacao vem dos helpers de routes/validacao.py. DataError/IntegrityError
+    são a rede de segurança para o que escapar da validação explícita: no Postgres
+    eles só acontecem por valor recusado pelo banco (tamanho, tipo, chave
+    estrangeira inexistente, duplicidade). A sessão é revertida antes de responder.
+    """
+    from sqlalchemy.exc import DataError, IntegrityError
+    from routes.validacao import ErroValidacao
+
+    @app.errorhandler(ErroValidacao)
+    def _erro_validacao(e):
+        db.session.rollback()
+        return jsonify(erro=e.mensagem), e.status
+
+    @app.errorhandler(DataError)
+    def _erro_dado(e):
+        db.session.rollback()
+        app.logger.warning('DataError tratado como 400: %s', e.orig)
+        return jsonify(erro='Valor inválido para algum campo (tipo ou tamanho)'), 400
+
+    @app.errorhandler(IntegrityError)
+    def _erro_integridade(e):
+        db.session.rollback()
+        nome = type(getattr(e, 'orig', None)).__name__
+        app.logger.warning('IntegrityError tratado como 4xx: %s', e.orig)
+        if 'Unique' in nome or 'UNIQUE' in str(e.orig):
+            return jsonify(erro='Registro duplicado'), 409
+        return jsonify(erro='Referência inválida ou campo obrigatório ausente'), 400
+
+
 def create_app(env=None):
     app = Flask(__name__)
     env = env or os.environ.get('FLASK_ENV', 'default')
@@ -170,9 +262,12 @@ def create_app(env=None):
         _exigir_segredos(app)
 
     db.init_app(app)
-    JWTManager(app)
+    jwt = JWTManager(app)
+    _registrar_revalidacao_token(jwt)
+    _registrar_tratamento_de_erros(app)
     Migrate(app, db)
-    CORS(app)
+    _configurar_cors(app)
+    _registrar_cabecalhos_seguranca(app)
 
     # Cria tabelas que ainda não existem e adiciona colunas novas.
     # Try/except SEPARADOS: se create_all falhar, a migração de colunas ainda roda.
@@ -218,7 +313,7 @@ def create_app(env=None):
             total_usuarios = Usuario.query.count()
             db_url = app.config.get('SQLALCHEMY_DATABASE_URI', '')
             tipo_banco = 'postgresql' if 'postgresql' in db_url else 'sqlite'
-            admin_existe = Usuario.query.filter_by(email='admin@cet.gov.br').first() is not None
+            admin_existe = Usuario.query.filter_by(perfil='cet_admin', ativo=True).first() is not None
             return jsonify(
                 banco=tipo_banco,
                 flask_env=os.environ.get('FLASK_ENV', 'nao definido'),
@@ -230,27 +325,56 @@ def create_app(env=None):
 
     @app.route('/criar-admin', methods=['GET', 'POST'])
     def criar_admin():
-        # Bootstrap: sem nenhum cet_admin ativo no banco não há como fazer login,
-        # então a criação inicial fica liberada. Existindo um, exige login cet_admin.
-        try:
-            from models import Usuario
-            if Usuario.query.filter_by(perfil='cet_admin', ativo=True).first():
-                _, erro = _usuario_cet_admin_logado()
-                if erro:
-                    return erro
-            if Usuario.query.filter_by(email='admin@cet.gov.br').first():
-                return jsonify(mensagem='Admin já existe'), 200
-            admin = Usuario(
-                nome='Administrador CET',
-                email='admin@cet.gov.br',
-                perfil='cet_admin',
-            )
-            admin.set_senha('senha123')
+        """Cria o PRIMEIRO cet_admin de um banco novo (bootstrap).
+
+        Só funciona enquanto não existe nenhum cet_admin ativo. Exige POST com
+        {"email", "senha", "nome"?}: não há mais senha padrão no código.
+        Depois do bootstrap, novos usuários são criados em /admin/usuarios.
+        """
+        from models import Usuario
+        if Usuario.query.filter_by(perfil='cet_admin', ativo=True).first():
+            _, erro = _usuario_cet_admin_logado()
+            if erro:
+                return erro
+            return jsonify(erro='Já existe cet_admin ativo. Crie usuários pela '
+                                'tela de Administração (/admin/usuarios).'), 409
+
+        if request.method == 'GET':
+            return jsonify(
+                mensagem='Nenhum cet_admin ativo. Envie POST com JSON '
+                         '{"email": "...", "senha": "...", "nome": "..."} '
+                         '(senha com 10+ caracteres) para criar o primeiro admin.'
+            ), 200
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(erro='Envie um JSON com email e senha'), 400
+        email = data.get('email')
+        senha = data.get('senha')
+        nome = data.get('nome') or 'Administrador CET'
+        if not isinstance(email, str) or '@' not in email.strip():
+            return jsonify(erro='email inválido'), 400
+        if not isinstance(senha, str) or len(senha) < 10:
+            return jsonify(erro='senha deve ter no mínimo 10 caracteres'), 400
+        if not isinstance(nome, str):
+            return jsonify(erro='nome inválido'), 400
+        email = email.strip().lower()
+
+        existente = Usuario.query.filter_by(email=email).first()
+        if existente:
+            # E-mail já existe (ex.: admin antigo desativado): reativa e
+            # promove com a senha nova, em vez de criar duplicado.
+            existente.perfil = 'cet_admin'
+            existente.ativo = True
+            existente.set_senha(senha)
+            admin = existente
+        else:
+            admin = Usuario(nome=nome.strip() or 'Administrador CET',
+                            email=email, perfil='cet_admin')
+            admin.set_senha(senha)
             db.session.add(admin)
-            db.session.commit()
-            return jsonify(mensagem='Admin criado com sucesso!'), 201
-        except Exception as e:
-            return jsonify(erro=str(e)), 500
+        db.session.commit()
+        return jsonify(mensagem='Admin criado com sucesso', email=admin.email), 201
 
     # ── Frontend estático ──────────────────────────────────────────────────
     def _sem_cache(resp):
@@ -318,3 +442,35 @@ def create_app(env=None):
             return jsonify(erro=str(e)), 500
 
     return app
+
+
+def _configurar_cors(app):
+    """CORS só para origens listadas em CORS_ORIGINS (separadas por vírgula).
+
+    O frontend é servido pela mesma origem da API e não precisa de CORS. Antes,
+    `CORS(app)` liberava qualquer origem (bug M10 da QA).
+    """
+    origens = [o.strip() for o in os.environ.get('CORS_ORIGINS', '').split(',') if o.strip()]
+    if origens:
+        CORS(app, origins=origens)
+
+
+def _registrar_cabecalhos_seguranca(app):
+    """Cabeçalhos de segurança em todas as respostas (bug B9 da QA).
+
+    Sem CSP completa: o frontend ainda usa handlers inline, então só
+    `frame-ancestors` (anti-clickjacking) entra na política por enquanto.
+    """
+    @app.after_request
+    def _cabecalhos(resp):
+        h = resp.headers
+        h.setdefault('X-Content-Type-Options', 'nosniff')
+        h.setdefault('X-Frame-Options', 'DENY')
+        h.setdefault('Content-Security-Policy', "frame-ancestors 'none'")
+        h.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+        # Atrás do proxy do Railway o TLS termina antes do gunicorn: o esquema
+        # original vem em X-Forwarded-Proto.
+        https = request.is_secure or request.headers.get('X-Forwarded-Proto', '').split(',')[0].strip() == 'https'
+        if https:
+            h.setdefault('Strict-Transport-Security', 'max-age=31536000')
+        return resp

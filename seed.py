@@ -1,5 +1,5 @@
 """
-Script de seed: cria todas as OPOs do RS com seus hospitais e um usuário cet_admin padrão.
+Script de seed: cria todas as OPOs do RS com seus hospitais (não cria usuários).
 
 Uso:
     python seed.py
@@ -180,20 +180,10 @@ def _gerar_sigla(nome, existentes):
 def seed():
     app = create_app()  # usa FLASK_ENV do ambiente (production no Railway)
     with app.app_context():
-        # Sempre garante que o admin existe, independente do resto
-        admin = Usuario.query.filter_by(email='admin@cet.gov.br').first()
-        if not admin:
-            admin = Usuario(
-                nome='Administrador CET',
-                email='admin@cet.gov.br',
-                perfil='cet_admin',
-            )
-            admin.set_senha('senha123')
-            db.session.add(admin)
-            db.session.commit()
-            print('Usuário admin criado: admin@cet.gov.br / senha123')
-        else:
-            print('Usuário admin já existe.')
+        # O seed não cria mais usuário admin: senha fixa no código é pública.
+        # O primeiro cet_admin é criado via POST /criar-admin (ver DEPLOY.md).
+        if not Usuario.query.filter_by(perfil='cet_admin', ativo=True).first():
+            print('Nenhum cet_admin ativo: crie o primeiro com POST /criar-admin.')
 
         if OPO.query.first():
             print('OPOs já existem. Pulando criação de hospitais.')

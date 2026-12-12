@@ -9,6 +9,8 @@ Fornece:
 """
 import csv
 import io
+import re
+from xml.sax.saxutils import escape as _xml_escape
 from datetime import datetime, timedelta
 
 from flask import Response
@@ -126,7 +128,8 @@ def resolver_periodo(args):
         return data_inicio, data_fim, rotulo
 
     dias = args.get('dias', type=int)
-    if dias:
+    if dias and dias > 0:
+        dias = min(dias, 36500)  # ~100 anos: evita estouro de data
         desde = datetime.utcnow() - timedelta(days=dias)
         return desde, None, f'Últimos {dias} dias'
 
@@ -161,6 +164,30 @@ def _valor(linha, chave):
     return '' if v is None else str(v)
 
 
+_CONTROLE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+_INICIO_FORMULA = ('=', '+', '-', '@', '\t', '\r')
+
+
+def _texto_planilha(v):
+    """Texto seguro para CSV/XLSX: sem caracteres de controle (o XLSX não os
+    aceita) e sem virar fórmula. Texto iniciado por = + - @ é interpretado como
+    fórmula pelo Excel/LibreOffice (injeção de fórmula); o apóstrofo na frente
+    força o valor a ser tratado como texto. Números não são alterados."""
+    if not isinstance(v, str):
+        return v
+    v = _CONTROLE.sub('', v)
+    if v.startswith(_INICIO_FORMULA):
+        v = "'" + v
+    return v
+
+
+def _texto_pdf(v):
+    """Texto seguro para Paragraph do reportlab (que interpreta marcação):
+    escapa < > & e remove caracteres de controle."""
+    texto = _CONTROLE.sub('', '' if v is None else str(v))
+    return _xml_escape(texto).replace('\n', '<br/>')
+
+
 def gerar_csv(nome_arquivo, colunas, linhas):
     """colunas: lista de (chave, cabeçalho). linhas: lista de dicts."""
     buffer = io.StringIO()
@@ -168,7 +195,7 @@ def gerar_csv(nome_arquivo, colunas, linhas):
     writer = csv.writer(buffer, delimiter=';')
     writer.writerow([cab for _, cab in colunas])
     for linha in linhas:
-        writer.writerow([_valor(linha, ch) for ch, _ in colunas])
+        writer.writerow([_texto_planilha(_valor(linha, ch)) for ch, _ in colunas])
 
     return Response(
         buffer.getvalue(),
@@ -191,10 +218,10 @@ def gerar_xlsx(nome_arquivo, titulo, subtitulo, colunas, linhas):
 
     linha_atual = 1
     # Título
-    ws.cell(row=linha_atual, column=1, value=titulo).font = Font(bold=True, size=14)
+    ws.cell(row=linha_atual, column=1, value=_texto_planilha(titulo)).font = Font(bold=True, size=14)
     linha_atual += 1
     if subtitulo:
-        ws.cell(row=linha_atual, column=1, value=subtitulo).font = Font(
+        ws.cell(row=linha_atual, column=1, value=_texto_planilha(subtitulo)).font = Font(
             italic=True, size=10, color='666666'
         )
         linha_atual += 1
@@ -216,7 +243,7 @@ def gerar_xlsx(nome_arquivo, titulo, subtitulo, colunas, linhas):
     # Dados
     for linha in linhas:
         for c, (ch, _) in enumerate(colunas, start=1):
-            ws.cell(row=linha_atual, column=c, value=linha.get(ch))
+            ws.cell(row=linha_atual, column=c, value=_texto_planilha(linha.get(ch)))
         linha_atual += 1
 
     # Largura das colunas
@@ -260,16 +287,16 @@ def gerar_pdf(nome_arquivo, titulo, subtitulo, colunas, linhas):
     est_cab = ParagraphStyle('h', parent=estilos['Normal'], fontSize=7.5,
                              leading=9, textColor=colors.white, fontName='Helvetica-Bold')
 
-    elementos = [Paragraph(titulo, est_titulo)]
+    elementos = [Paragraph(_texto_pdf(titulo), est_titulo)]
     if subtitulo:
-        elementos.append(Paragraph(subtitulo, est_sub))
+        elementos.append(Paragraph(_texto_pdf(subtitulo), est_sub))
     elementos.append(Paragraph(
         'Emitido em ' + datetime.utcnow().strftime('%d/%m/%Y'), est_sub))
     elementos.append(Spacer(1, 0.4 * cm))
 
-    dados = [[Paragraph(cab, est_cab) for _, cab in colunas]]
+    dados = [[Paragraph(_texto_pdf(cab), est_cab) for _, cab in colunas]]
     for linha in linhas:
-        dados.append([Paragraph(_valor(linha, ch).replace('\n', '<br/>'), est_cel)
+        dados.append([Paragraph(_texto_pdf(_valor(linha, ch)), est_cel)
                       for ch, _ in colunas])
 
     tabela = Table(dados, repeatRows=1)

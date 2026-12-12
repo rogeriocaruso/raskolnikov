@@ -28,6 +28,38 @@ STATUS_ARQUIVAVEIS = {
     'me_naf',
     'pcr_antes_doacao',
 }
+# Máquina de estados do paciente: para cada status, os próximos permitidos via
+# PUT /patients/<id>. Espelha botoesAtualizacaoStatus() em frontend/js/ronda.js.
+# 'arquivado' não aparece aqui: só se chega a ele por POST /patients/<id>/arquivar
+# (a partir de STATUS_ARQUIVAVEIS).
+TRANSICOES_STATUS = {
+    'sedacao_continua':      {'sedacao_pausada'},
+    'sedacao_pausada':       {'protocolo_me', 'acompanhamento'},
+    'acompanhamento':        {'sedacao_continua', 'pausar_acompanhamento'},
+    'pausar_acompanhamento': {'protocolo_me'},
+    'protocolo_me':          {'me_sem_confirmacao', 'me_confirmado'},
+    'me_sem_confirmacao':    set(),
+    'me_confirmado':         {'me_com_doacao', 'me_cim', 'me_naf', 'pcr_antes_doacao'},
+    'me_com_doacao':         set(),
+    'me_cim':                set(),
+    'me_naf':                set(),
+    'pcr_antes_doacao':      set(),
+}
+STATUS_INICIAL_PADRAO = 'sedacao_continua'
+STATUS_LABELS = {
+    'sedacao_continua':      'Sedação Contínua',
+    'sedacao_pausada':       'Sedação Pausada',
+    'acompanhamento':        'Acompanhamento',
+    'pausar_acompanhamento': 'Acompanhamento Pausado',
+    'protocolo_me':          'Protocolo M.E. em Andamento',
+    'me_sem_confirmacao':    'M.E. Sem Confirmação',
+    'me_confirmado':         'M.E. Confirmado',
+    'me_com_doacao':         'M.E. Com Doação',
+    'me_cim':                'C.I.M.',
+    'me_naf':                'N.A.F.',
+    'pcr_antes_doacao':      'PCR antes da Doação',
+    'arquivado':             'Arquivado',
+}
 TURNOS = ('manha', 'tarde', 'noite', 'plantao')
 
 
@@ -150,7 +182,7 @@ class Paciente(db.Model):
     edot_id = db.Column(db.Integer, db.ForeignKey('edot.id'), nullable=False)
     setor_id = db.Column(db.Integer, db.ForeignKey('setor.id'), nullable=True)
     causa_morte = db.Column(db.Text, nullable=True)
-    status = db.Column(db.String(30), nullable=False, default='potencial_doador')
+    status = db.Column(db.String(30), nullable=False, default='sedacao_continua')
     data_internacao = db.Column(db.DateTime, nullable=True)
     created_by = db.Column(db.Integer, db.ForeignKey('usuario.id'), nullable=False)
     updated_by = db.Column(db.Integer, db.ForeignKey('usuario.id'), nullable=True)
@@ -171,7 +203,11 @@ class Paciente(db.Model):
     )
 
     __table_args__ = (
-        db.UniqueConstraint('nome', 'prontuario', 'edot_id', name='uq_nome_prontuario_edot'),
+        # Únicos só entre os NÃO arquivados: um caso arquivado não impede o
+        # recadastro do mesmo paciente (bug M8 da QA). Ver _migrar_unicidade_paciente.
+        db.Index('uq_paciente_ativo', 'nome', 'prontuario', 'edot_id', unique=True,
+                 postgresql_where=db.text('NOT arquivado'),
+                 sqlite_where=db.text('NOT arquivado')),
     )
 
     def to_dict(self, include_historico=False):

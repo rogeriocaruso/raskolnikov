@@ -1,10 +1,13 @@
-from datetime import date, datetime
 
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 from sqlalchemy import or_
 
-from models import db, Paciente, PacienteHistorico, Setor, Usuario, EDOT, Ronda, STATUS_PACIENTE, STATUS_ARQUIVAVEIS
+from models import (
+    db, Paciente, PacienteHistorico, Setor, Usuario, EDOT, Ronda, STATUS_PACIENTE, STATUS_ARQUIVAVEIS,
+    TRANSICOES_STATUS, STATUS_INICIAL_PADRAO, STATUS_LABELS,
+)
+from routes import validacao as v
 
 patients_bp = Blueprint('patients', __name__)
 
@@ -46,22 +49,38 @@ def _write_historico(paciente_id, usuario_id, campo, anterior, novo, obs=None):
     db.session.add(h)
 
 
-def _parse_date(value):
-    if not value:
-        return None
-    try:
-        return date.fromisoformat(value)
-    except (ValueError, TypeError):
-        return None
+TEXTO_LONGO = 5000
 
 
-def _parse_datetime(value):
-    if not value:
+def validar_setor(setor_id, edot_id):
+    """setor_id (opcional) precisa ser um setor ativo da mesma EDOT."""
+    if setor_id is None:
         return None
-    try:
-        return datetime.fromisoformat(value)
-    except (ValueError, TypeError):
-        return None
+    setor = db.session.get(Setor, setor_id)
+    if not setor or setor.edot_id != edot_id or not setor.ativo:
+        raise v.ErroValidacao('Setor inválido para esta EDOT')
+    return setor_id
+
+
+def _valor_campo(campo, data, edot_id):
+    """Valida um campo editável do paciente e devolve o valor a gravar."""
+    if campo == 'nome':
+        return v.texto(data, 'nome', 200, obrig=True)
+    if campo == 'setor_id':
+        return validar_setor(v.inteiro(data, 'setor_id', minimo=1), edot_id)
+    if campo in ('causa_morte', 'observacoes'):
+        return v.texto(data, campo, TEXTO_LONGO)
+    if campo == 'status':
+        valor = data.get('status')
+        # 'arquivado' só via POST /patients/<id>/arquivar.
+        if not isinstance(valor, str) or valor not in STATUS_PACIENTE or valor == 'arquivado':
+            raise v.ErroValidacao(f'Status inválido: {valor}')
+        return valor
+    if campo == 'data_nascimento':
+        return v.data_iso(data, campo, permitir_futuro=False, rotulo='data de nascimento')
+    if campo == 'data_internacao':
+        return v.data_hora_iso(data, campo, permitir_futuro=False, rotulo='data de internação')
+    raise ValueError(campo)
 
 
 @patients_bp.route('/', methods=['GET'])
@@ -71,8 +90,8 @@ def listar_pacientes():
     from routes.report_utils import resolver_edot_ids, resolver_periodo
 
     claims = _get_claims()
-    opo_id  = request.args.get('opo_id', type=int)
-    edot_id = request.args.get('edot_id', type=int)
+    opo_id  = v.param_int('opo_id')
+    edot_id = v.param_int('edot_id')
     edot_ids = resolver_edot_ids(claims, opo_id=opo_id, edot_id=edot_id)
     if not edot_ids:
         edot_ids = [-1]
@@ -86,19 +105,19 @@ def listar_pacientes():
     if ate:
         query = query.filter(Paciente.created_at <= ate)
 
-    search = request.args.get('search', '').strip()
+    search = v.param_texto('search')
     if search:
         like = f'%{search}%'
         query = query.filter(
             or_(Paciente.nome.ilike(like), Paciente.prontuario.ilike(like))
         )
 
-    status_filter = request.args.get('status')
+    status_filter = v.param_texto('status', 30)
     if status_filter:
         query = query.filter_by(status=status_filter)
 
-    page = request.args.get('page', 1, type=int)
-    per_page = min(request.args.get('per_page', 20, type=int), 100)
+    page = v.param_int('page', 1, minimo=1, maximo=100000)
+    per_page = min(max(v.param_int('per_page', 20), 1), 100)
     pagination = query.order_by(Paciente.created_at.desc()).paginate(
         page=page, per_page=per_page, error_out=False
     )
@@ -114,25 +133,31 @@ def listar_pacientes():
 @patients_bp.route('/', methods=['POST'])
 @jwt_required()
 def criar_paciente():
-    """Cria um novo paciente. Apenas edot_coord, edot_membro e cet_admin."""
+    """Cria um novo paciente. Apenas edot_coord e edot_membro."""
     claims = _get_claims()
     if claims.get('perfil') not in ('edot_coord', 'edot_membro'):
         return jsonify(erro='Sem permissão'), 403
 
-    data = request.get_json(silent=True) or {}
+    data = v.corpo_json()
     required = ('nome', 'prontuario', 'edot_id')
-    missing = [f for f in required if not data.get(f)]
+    missing = [f for f in required if data.get(f) in (None, '')]
     if missing:
         return jsonify(erro=f'Campos obrigatórios: {", ".join(missing)}'), 400
 
-    edot_id = data['edot_id']
+    edot_id = v.inteiro(data, 'edot_id', obrig=True, minimo=1)
     if not _check_edot_access(claims, edot_id):
         return jsonify(erro='Sem acesso a esta EDOT'), 403
 
-    nome = data['nome'].strip()
-    prontuario = data['prontuario'].upper().strip()
+    nome = v.texto(data, 'nome', 200, obrig=True)
+    prontuario = v.texto(data, 'prontuario', 50, obrig=True).upper()
+    setor_id = _valor_campo('setor_id', data, edot_id)
+    causa_morte = _valor_campo('causa_morte', data, edot_id)
+    observacoes = _valor_campo('observacoes', data, edot_id)
+    data_nascimento = _valor_campo('data_nascimento', data, edot_id)
+    data_internacao = _valor_campo('data_internacao', data, edot_id)
 
-    if Paciente.query.filter_by(nome=nome, prontuario=prontuario, edot_id=edot_id).first():
+    # Arquivados não contam: o caso pode voltar a ser acompanhado com novo cadastro.
+    if Paciente.query.filter_by(nome=nome, prontuario=prontuario, edot_id=edot_id, arquivado=False).first():
         return jsonify(erro='Paciente com estas iniciais e prontuário já cadastrado nesta EDOT'), 409
 
     conflito_pront = Paciente.query.filter_by(prontuario=prontuario, edot_id=edot_id).filter_by(arquivado=False).first()
@@ -141,9 +166,7 @@ def criar_paciente():
             erro=f'Prontuário {prontuario} já pertence ao paciente "{conflito_pront.nome}" nesta EDOT'
         ), 409
 
-    status = data.get('status', 'potencial_doador')
-    if status not in STATUS_PACIENTE:
-        return jsonify(erro=f'Status inválido: {status}'), 400
+    status = _valor_campo('status', data, edot_id) if 'status' in data else STATUS_INICIAL_PADRAO
 
     # Vínculo opcional com a ronda em que o caso foi encontrado: precisa ser
     # uma ronda aberta da mesma EDOT.
@@ -159,12 +182,12 @@ def criar_paciente():
         nome=nome,
         prontuario=prontuario,
         edot_id=edot_id,
-        setor_id=data.get('setor_id'),
-        causa_morte=data.get('causa_morte'),
+        setor_id=setor_id,
+        causa_morte=causa_morte,
         status=status,
-        data_nascimento=_parse_date(data.get('data_nascimento')),
-        data_internacao=_parse_datetime(data.get('data_internacao')),
-        observacoes=data.get('observacoes'),
+        data_nascimento=data_nascimento,
+        data_internacao=data_internacao,
+        observacoes=observacoes,
         ronda_id=ronda_id,
         created_by=claims['user_id'],
     )
@@ -200,21 +223,17 @@ def atualizar_paciente(paciente_id):
     if paciente.arquivado:
         return jsonify(erro='Paciente arquivado não pode ser editado'), 409
 
-    data = request.get_json(silent=True) or {}
+    data = v.corpo_json()
 
     for campo in MUTABLE_FIELDS:
         if campo not in data:
             continue
 
-        valor_novo = data[campo]
-
-        if campo == 'status' and valor_novo not in STATUS_PACIENTE:
-            return jsonify(erro=f'Status inválido: {valor_novo}'), 400
-
-        if campo == 'data_nascimento':
-            valor_novo = _parse_date(valor_novo)
-        elif campo == 'data_internacao':
-            valor_novo = _parse_datetime(valor_novo)
+        valor_novo = _valor_campo(campo, data, paciente.edot_id)
+        if campo == 'status' and valor_novo != paciente.status \
+                and valor_novo not in TRANSICOES_STATUS.get(paciente.status, ()):
+            db.session.rollback()
+            return jsonify(erro=_erro_transicao(paciente.status, valor_novo)), 409
 
         valor_anterior = getattr(paciente, campo)
         if str(valor_anterior) != str(valor_novo):
@@ -242,18 +261,93 @@ def arquivar_paciente(paciente_id):
     if paciente.arquivado:
         return jsonify(erro='Paciente já arquivado'), 409
     if paciente.status not in STATUS_ARQUIVAVEIS:
-        return jsonify(erro='Paciente só pode ser arquivado quando em status: M.E. Sem Confirmação, M.E. Confirmado, M.E. Com Doação ou M.E. Sem Doação'), 409
+        return jsonify(erro='Paciente só pode ser arquivado quando em status: ' + _lista_status(STATUS_ARQUIVAVEIS)), 409
 
-    data = request.get_json(silent=True) or {}
+    data = v.corpo_json()
     _write_historico(
         paciente.id, claims['user_id'], 'arquivado',
-        False, True, obs=data.get('motivo'),
+        False, True, obs=v.texto(data, 'motivo', TEXTO_LONGO),
     )
     paciente.arquivado = True
     paciente.status = 'arquivado'
     paciente.updated_by = claims['user_id']
     db.session.commit()
     return jsonify(mensagem='Paciente arquivado com sucesso'), 200
+
+
+@patients_bp.route('/<int:paciente_id>/desarquivar', methods=['POST'])
+@jwt_required()
+def desarquivar_paciente(paciente_id):
+    """Desfaz um arquivamento feito por engano (edot_coord da EDOT do paciente).
+
+    O paciente volta ao status que tinha antes de ser arquivado. Recusa (409)
+    se já existir um cadastro ativo com o mesmo nome e prontuário, ou com o
+    mesmo prontuário, na EDOT.
+    """
+    claims = _get_claims()
+    if claims.get('perfil') != 'edot_coord':
+        return jsonify(erro='Sem permissão'), 403
+
+    paciente = Paciente.query.get_or_404(paciente_id)
+    if not _check_edot_access(claims, paciente.edot_id):
+        return jsonify(erro='Sem acesso'), 403
+    if not paciente.arquivado:
+        return jsonify(erro='Paciente não está arquivado'), 409
+
+    conflito = Paciente.query.filter(
+        Paciente.edot_id == paciente.edot_id,
+        Paciente.prontuario == paciente.prontuario,
+        Paciente.arquivado == False,  # noqa: E712
+        Paciente.id != paciente.id,
+    ).first()
+    if conflito:
+        return jsonify(
+            erro=f'Já existe cadastro ativo com o prontuário {paciente.prontuario} nesta EDOT '
+                 f'("{conflito.nome}"). Arquive-o antes de desarquivar este.'
+        ), 409
+
+    data = v.corpo_json()
+    status_anterior = _status_antes_do_arquivamento(paciente.id)
+    _write_historico(
+        paciente.id, claims['user_id'], 'arquivado',
+        True, False, obs=v.texto(data, 'motivo', TEXTO_LONGO),
+    )
+    paciente.arquivado = False
+    paciente.status = status_anterior
+    paciente.updated_by = claims['user_id']
+    db.session.commit()
+    return jsonify(paciente=paciente.to_dict()), 200
+
+
+def _status_antes_do_arquivamento(paciente_id):
+    """Último status registrado no histórico (o arquivamento não grava 'status')."""
+    ultimo = (
+        PacienteHistorico.query
+        .filter(PacienteHistorico.paciente_id == paciente_id,
+                PacienteHistorico.campo_alterado.in_(('status', 'criacao')))
+        .order_by(PacienteHistorico.created_at.desc(), PacienteHistorico.id.desc())
+        .first()
+    )
+    valor = ultimo.valor_novo if ultimo else None
+    if valor in TRANSICOES_STATUS:
+        return valor
+    # Histórico ausente/incoerente: volta a um status arquivável genérico,
+    # que permite arquivar de novo sem burlar a máquina de estados.
+    return 'me_sem_confirmacao'
+
+
+def _lista_status(status):
+    ordem = [s for s in STATUS_PACIENTE if s in status]
+    nomes = [STATUS_LABELS.get(s, s) for s in ordem]
+    return ', '.join(nomes[:-1]) + ' ou ' + nomes[-1] if len(nomes) > 1 else ''.join(nomes)
+
+
+def _erro_transicao(atual, novo):
+    proximos = TRANSICOES_STATUS.get(atual, set())
+    base = f'Transição de status não permitida: {STATUS_LABELS.get(atual, atual)} → {STATUS_LABELS.get(novo, novo)}.'
+    if not proximos:
+        return base + ' Este é um status final.'
+    return base + ' Próximos status possíveis: ' + _lista_status(proximos) + '.'
 
 
 @patients_bp.route('/<int:paciente_id>/historico', methods=['GET'])

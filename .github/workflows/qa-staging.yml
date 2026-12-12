@@ -1,0 +1,88 @@
+# Roda a suíte de QA (qa/) contra o staging real.
+# - Automático: a cada push no develop, depois que o staging mostra o commit novo no /health.
+# - Manual: Actions → "QA staging" → Run workflow (só disponível quando este arquivo estiver no main).
+# Secrets necessários (Settings → Secrets and variables → Actions): QA_ADMIN_USER, QA_ADMIN_PASS
+# (um cet_admin criado só para QA no staging). Nunca aponte para produção.
+
+name: QA staging
+
+on:
+  push:
+    branches: [ "develop" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-staging
+  cancel-in-progress: false
+
+env:
+  QA_BASE_URL: https://raskolnikov-staging.up.railway.app
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Verificar secrets
+      env:
+        QA_ADMIN_USER: ${{ secrets.QA_ADMIN_USER }}
+        QA_ADMIN_PASS: ${{ secrets.QA_ADMIN_PASS }}
+      run: |
+        if [ -z "$QA_ADMIN_USER" ] || [ -z "$QA_ADMIN_PASS" ]; then
+          echo "::error::Defina os secrets QA_ADMIN_USER e QA_ADMIN_PASS no repositório."
+          exit 1
+        fi
+
+    - name: Aguardar deploy do staging
+      if: github.event_name == 'push'
+      run: |
+        alvo="${GITHUB_SHA::7}"
+        for i in $(seq 1 40); do
+          atual=$(curl -fsS -m 15 "$QA_BASE_URL/health" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("commit") or "")' || true)
+          echo "tentativa $i: staging em '$atual', esperando '$alvo'"
+          [ "$atual" = "$alvo" ] && exit 0
+          sleep 30
+        done
+        echo "::error::Staging não chegou ao commit $alvo em 20 minutos."
+        exit 1
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.10"
+
+    - name: Instalar dependências
+      run: pip install pytest requests
+
+    - name: Rodar suíte de QA
+      env:
+        QA_ADMIN_USER: ${{ secrets.QA_ADMIN_USER }}
+        QA_ADMIN_PASS: ${{ secrets.QA_ADMIN_PASS }}
+      run: |
+        set -o pipefail
+        pytest qa -v -rf --junitxml=qa-report.xml 2>&1 | tee qa-output.txt
+
+    - name: Resumo
+      if: always()
+      run: |
+        {
+          echo "## QA staging ($QA_BASE_URL)"
+          echo '```'
+          grep -E "^(FAILED|ERROR)|passed|failed|error" qa-output.txt | tail -60 || true
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Publicar relatório
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: qa-staging-report
+        path: |
+          qa-report.xml
+          qa-output.txt

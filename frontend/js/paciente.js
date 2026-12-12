@@ -78,7 +78,7 @@ async function carregarPacientes() {
         <td>${esc(p.setor_nome || '—')}</td>
         <td>${dataFmt(p.data_internacao)}</td>
         <td>
-          <button class="btn btn-secundario btn-sm" onclick="abrirPaciente(${p.id})">
+          <button class="btn btn-secundario btn-sm" onclick="abrirPaciente(${Number(p.id)})">
             ${podeEditar ? 'Editar' : 'Ver'}
           </button>
         </td>
@@ -121,6 +121,27 @@ function mostrarLista() {
   carregarPacientes();
 }
 
+// Próximos status permitidos a partir de cada status. Mesma tabela do servidor
+// (TRANSICOES_STATUS em models.py); o servidor recusa (409) qualquer outro salto.
+const TRANSICOES_STATUS = {
+  sedacao_continua:      ['sedacao_pausada'],
+  sedacao_pausada:       ['protocolo_me', 'acompanhamento'],
+  acompanhamento:        ['sedacao_continua', 'pausar_acompanhamento'],
+  pausar_acompanhamento: ['protocolo_me'],
+  protocolo_me:          ['me_sem_confirmacao', 'me_confirmado'],
+  me_confirmado:         ['me_com_doacao', 'me_cim', 'me_naf', 'pcr_antes_doacao'],
+};
+
+// Novo paciente: qualquer status inicial. Edição: o atual + os próximos permitidos.
+function limitarOpcoesStatus(atual) {
+  const permitidos = atual ? [atual, ...(TRANSICOES_STATUS[atual] || [])] : null;
+  document.querySelectorAll('#p-status option').forEach(opt => {
+    const ok = !permitidos || permitidos.includes(opt.value);
+    opt.hidden = !ok;
+    opt.disabled = !ok;
+  });
+}
+
 function preencherForm(p) {
   pacienteAtual = p;
   document.getElementById('form-titulo').textContent = p ? 'Editar Paciente' : 'Novo Paciente';
@@ -129,6 +150,7 @@ function preencherForm(p) {
   document.getElementById('p-prontuario').value = p?.prontuario || '';
   document.getElementById('p-nascimento').value = p?.data_nascimento?.slice(0,10) || '';
   document.getElementById('p-internacao').value = p?.data_internacao?.slice(0,10) || '';
+  limitarOpcoesStatus(p?.status);
   document.getElementById('p-status').value     = p?.status || 'sedacao_continua';
   document.getElementById('p-causa').value      = p?.causa_morte || '';
   document.getElementById('p-obs').value        = p?.observacoes || '';
@@ -313,15 +335,11 @@ function badgeStatus(s) {
     arquivado:          ['badge-arquivado',         'Arquivado'],
   };
   const [cls, txt] = m[s] || ['badge-arquivado', s];
-  return `<span class="badge ${cls}">${txt}</span>`;
+  return `<span class="badge ${cls}">${escHtml(txt)}</span>`;
 }
 
 // dataFmt e dataHoraFmt definidas globalmente em api.js (fuso América/São_Paulo)
 
-function esc(str) {
-  if (!str) return '—';
-  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
 
 // ── Filtros (OPO, Hospital, período) + exportação ──────────────────────────
 const _barraPacientes = document.getElementById('barra-filtros-pacientes');

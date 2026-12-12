@@ -100,10 +100,6 @@ async function carregarEdots() {
   }
 }
 
-function esc(str) {
-  if (!str) return '—';
-  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
 
 // ── Filtro de período ───────────────────────────────────────────────────────
 const selDias = document.getElementById('sel-dias');
