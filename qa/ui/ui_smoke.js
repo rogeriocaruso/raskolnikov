@@ -37,6 +37,19 @@ async function login(email, senha) {
   return r.d.access_token;
 }
 
+// O servidor permite uma ronda aberta por usuário e EDOT: encerra as que o
+// usuário do token deixou abertas (execuções anteriores) antes de abrir outra.
+async function fecharRondasAbertas(token) {
+  const uidToken = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).user_id;
+  for (let pagina = 1; pagina <= 10; pagina++) {
+    const d = (await api('GET', `/rounds/?per_page=100&page=${pagina}`, null, token)).d;
+    for (const r of d.rondas || []) {
+      if (r.usuario_id === uidToken && !r.data_fim) await api('POST', `/rounds/${r.id}/encerrar`, {}, token);
+    }
+    if (pagina >= (d.pages || 0)) break;
+  }
+}
+
 async function preparar() {
   const adm = await login(ADMIN_USER, ADMIN_PASS);
   const opos = (await api('GET', '/admin/opos', null, adm)).d.opos.sort((a, b) => a.id - b.id);
@@ -106,6 +119,7 @@ async function cenarioNavegacao(browser, perfil, cred) {
 }
 
 async function cenarioFluxoRonda(browser, cred) {
+  await fecharRondasAbertas(await login(cred.email, cred.senha));
   const { ctx, page, erros } = await loginUI(browser, cred);
   page.on('dialog', d => d.dismiss());
   await page.goto(BASE + '/ronda');
@@ -148,6 +162,7 @@ async function cenarioFluxoRonda(browser, cred) {
 
 async function cenarioXSS(browser, cred, adm, edot) {
   const tok = await login(cred.email, cred.senha);
+  await fecharRondasAbertas(tok);
   // 1) nome de paciente com aspas simples dentro do onclick do botão de status (ronda.js)
   const ronda = (await api('POST', '/rounds/', { edot_id: edot.id, turno: 'manha', observacoes: 'QA-xss' }, tok)).d.ronda;
   const nomeXss = "QA');window.__xss1=1;('";
@@ -155,8 +170,10 @@ async function cenarioXSS(browser, cred, adm, edot) {
   // 2) diagnóstico de entrevista renderizado com innerHTML sem escape (entrevista.js)
   await api('POST', '/entrevistas/', { iniciais: 'QA', prontuario: 'QA-X' + uid(), edot_id: edot.id, resultado: 'naf', diagnostico: '<img src=x onerror="window.__xss2=1">' }, tok);
   // 3) turno de ronda (PUT de correção não valida) renderizado sem escape (labelTurno)
-  const r2 = (await api('POST', '/rounds/', { edot_id: edot.id, turno: 'tarde', observacoes: 'QA-xss' }, tok)).d.ronda;
-  await api('POST', `/rounds/${r2.id}/encerrar`, {}, tok);
+  // (ronda aberta pelo admin: o usuário já tem a ronda 1 aberta nesta EDOT)
+  await fecharRondasAbertas(adm);
+  const r2 = (await api('POST', '/rounds/', { edot_id: edot.id, turno: 'tarde', observacoes: 'QA-xss' }, adm)).d.ronda;
+  await api('POST', `/rounds/${r2.id}/encerrar`, {}, adm);
   const put = await api('PUT', `/rounds/${r2.id}`, { turno: '<style onload=Q=1>' }  /* coluna tem 20 chars */, adm);
 
   const { ctx, page } = await loginUI(browser, cred);

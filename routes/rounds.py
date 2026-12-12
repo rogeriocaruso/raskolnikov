@@ -127,6 +127,16 @@ def iniciar_ronda():
     turno = _turno(data, 'plantao')
     setor_id = validar_setor(v.inteiro(data, 'setor_id', minimo=1), edot_id)
     lat, lng, precisao = _geo(data)
+    observacoes = v.texto(data, 'observacoes', TEXTO_LONGO)
+
+    # Uma ronda aberta por usuário e EDOT: a segunda costuma ser clique duplo
+    # ou ronda esquecida aberta, e duplica a contagem de rondas/leitos.
+    aberta = Ronda.query.filter_by(
+        usuario_id=claims['user_id'], edot_id=edot_id, data_fim=None
+    ).first()
+    if aberta:
+        return jsonify(erro='Você já tem uma ronda aberta nesta EDOT. Encerre-a antes de iniciar outra.',
+                       ronda_id=aberta.id), 409
 
     ronda = Ronda(
         edot_id=edot_id,
@@ -134,7 +144,7 @@ def iniciar_ronda():
         setor_id=setor_id,
         turno=turno,
         data_inicio=datetime.utcnow(),
-        observacoes=v.texto(data, 'observacoes', TEXTO_LONGO),
+        observacoes=observacoes,
         geo_lat_inicio=lat,
         geo_lng_inicio=lng,
         geo_precisao_inicio=precisao,
@@ -164,8 +174,13 @@ def obter_ronda(ronda_id):
 @rounds_bp.route('/<int:ronda_id>/encerrar', methods=['POST'])
 @jwt_required()
 def encerrar_ronda(ronda_id):
-    """Encerra uma ronda registrando o resultado."""
+    """Encerra uma ronda registrando o resultado.
+
+    Mesmos perfis que podem iniciar ronda; a OPO só lê (e corrige via PUT).
+    """
     claims = _get_claims()
+    if claims.get('perfil') not in ('cet_admin', 'edot_coord', 'edot_membro'):
+        return jsonify(erro='Sem permissão'), 403
     # Trava a linha da ronda até o commit: dois encerramentos simultâneos não
     # podem ambos passar pela checagem de data_fim (o segundo recebe 409).
     ronda = db.session.query(Ronda).filter_by(id=ronda_id).with_for_update().first()
