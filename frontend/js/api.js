@@ -33,7 +33,9 @@ const Api = {
 
     const resp = await fetch(API_BASE + caminho, opcoes);
 
-    if (resp.status === 401) {
+    // 401 = sessão expirada → volta ao login. No próprio login, 401 é
+    // "credenciais inválidas": a tela precisa receber o erro para mostrá-lo.
+    if (resp.status === 401 && !caminho.startsWith('/auth/login')) {
       this.limparSessao();
       window.location.href = '/';
       return;
