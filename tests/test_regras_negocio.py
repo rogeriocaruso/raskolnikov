@@ -171,6 +171,35 @@ def test_segunda_ronda_aberta_409_e_libera_apos_encerrar(client, login, edot):
     assert client.post('/rounds/', json={}, headers=h).status_code == 201
 
 
+def _ronda_aberta_antiga(app, email, edot, horas):
+    from models import db, Ronda, Usuario
+    with app.app_context():
+        uid = Usuario.query.filter_by(email=email).first().id
+        r = Ronda(edot_id=edot, usuario_id=uid, turno='plantao',
+                  data_inicio=datetime.utcnow() - timedelta(hours=horas))
+        db.session.add(r)
+        db.session.commit()
+        return r.id
+
+
+def test_ronda_esquecida_ha_mais_de_12h_nao_trava(app, client, login, edot):
+    _ronda_aberta_antiga(app, 'membro@t', edot, horas=13)
+    assert client.post('/rounds/', json={}, headers=login('membro@t')).status_code == 201
+
+
+def test_ronda_aberta_ha_menos_de_12h_trava(app, client, login, edot):
+    rid = _ronda_aberta_antiga(app, 'membro@t', edot, horas=11)
+    r = client.post('/rounds/', json={}, headers=login('membro@t'))
+    assert r.status_code == 409 and r.get_json()['ronda_id'] == rid
+
+
+def test_ronda_esquecida_continua_encerravel(app, client, login, edot):
+    rid = _ronda_aberta_antiga(app, 'membro@t', edot, horas=72)
+    h = login('membro@t')
+    assert client.post('/rounds/', json={}, headers=h).status_code == 201
+    assert client.post(f'/rounds/{rid}/encerrar', json={}, headers=h).status_code == 200
+
+
 # ── M11: mesmo período em todos os indicadores ──────────────────────────────
 
 def test_stats_sem_filtro_usa_periodo_completo(app, client, login, edot):

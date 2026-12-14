@@ -422,6 +422,19 @@ document.getElementById('form-ronda').addEventListener('submit', async e => {
     }
   } catch(err) {
     alerta.textContent = err.erro || err.message || 'Erro ao iniciar ronda.';
+    // 409 com ronda_id: o usuário já tem uma ronda em andamento. Leva direto a
+    // ela, em vez de deixá-lo procurar na lista (pode nem estar na 1ª página).
+    const pendente = err.status === 409 ? Number(err.ronda_id) : 0;
+    if (pendente > 0) {
+      const ir = document.createElement('button');
+      ir.type = 'button';
+      ir.className = 'btn btn-sucesso btn-sm';
+      ir.style.marginLeft = '8px';
+      ir.textContent = 'Abrir ronda em andamento';
+      ir.addEventListener('click', () => { fecharModal(); abrirDetalhe(pendente); });
+      alerta.appendChild(document.createTextNode(' '));
+      alerta.appendChild(ir);
+    }
     alerta.className = 'alerta alerta-erro visivel';
   } finally {
     btn.disabled = false;

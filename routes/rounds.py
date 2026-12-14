@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt
@@ -7,6 +7,10 @@ from sqlalchemy import or_
 from models import db, Ronda, Paciente, EDOT, TURNOS
 from routes import validacao as v
 from routes.patients import validar_setor
+
+# Ronda aberta há mais que isso não impede iniciar outra (ver iniciar_ronda).
+JANELA_RONDA_ABERTA_HORAS = 12
+JANELA_RONDA_ABERTA = timedelta(hours=JANELA_RONDA_ABERTA_HORAS)
 
 MAX_CONTAGEM = 100000  # teto de sanidade para leitos/potenciais de uma ronda
 TEXTO_LONGO = 5000
@@ -130,12 +134,19 @@ def iniciar_ronda():
     observacoes = v.texto(data, 'observacoes', TEXTO_LONGO)
 
     # Uma ronda aberta por usuário e EDOT: a segunda costuma ser clique duplo
-    # ou ronda esquecida aberta, e duplica a contagem de rondas/leitos.
-    aberta = Ronda.query.filter_by(
-        usuario_id=claims['user_id'], edot_id=edot_id, data_fim=None
-    ).first()
+    # e duplica a contagem de rondas/leitos. Só conta ronda iniciada dentro da
+    # janela de um plantão; rondas esquecidas abertas há mais tempo (legado de
+    # antes da regra) não travam quem precisa iniciar a ronda de agora.
+    limite = datetime.utcnow() - JANELA_RONDA_ABERTA
+    aberta = Ronda.query.filter(
+        Ronda.usuario_id == claims['user_id'],
+        Ronda.edot_id == edot_id,
+        Ronda.data_fim.is_(None),
+        Ronda.data_inicio >= limite,
+    ).order_by(Ronda.data_inicio.desc()).first()
     if aberta:
-        return jsonify(erro='Você já tem uma ronda aberta nesta EDOT. Encerre-a antes de iniciar outra.',
+        return jsonify(erro='Você já tem uma ronda em andamento nesta EDOT, iniciada há menos de '
+                            f'{JANELA_RONDA_ABERTA_HORAS} h. Encerre-a antes de iniciar outra.',
                        ronda_id=aberta.id), 409
 
     ronda = Ronda(
